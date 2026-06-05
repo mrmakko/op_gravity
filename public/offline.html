@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Options Gravity Viewer Offline</title>
+    <style>
+      :root {
+        color: #eef6f8;
+        background: #081018;
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-width: 320px;
+        min-height: 100vh;
+        background: #081018;
+      }
+
+      .tool-shell {
+        display: grid;
+        grid-template-rows: auto auto 1fr;
+        min-height: 100vh;
+      }
+
+      .top-bar {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 22px 28px 14px;
+        border-bottom: 1px solid rgba(160, 210, 220, 0.16);
+      }
+
+      .eyebrow,
+      .label {
+        display: block;
+        color: #8fb3bb;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 4px 0 0;
+        font-size: clamp(1.35rem, 2.5vw, 2.25rem);
+        line-height: 1.05;
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: end;
+        gap: 12px 18px;
+        color: #cfe4e8;
+        font-size: 0.9rem;
+      }
+
+      .legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .legend i {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+      }
+
+      .call {
+        background: #2bc9ff;
+      }
+
+      .put {
+        background: #ff7a66;
+      }
+
+      .equilibrium {
+        background: #f8f45f;
+      }
+
+      .mass {
+        background: #ffd166;
+      }
+
+      .anomaly {
+        background: #ff4fd8;
+      }
+
+      .spread {
+        background: #ffb347;
+      }
+
+      .node {
+        background: #ffffff;
+      }
+
+      .status-panel {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 1px;
+        padding: 1px 28px;
+        background: rgba(160, 210, 220, 0.16);
+      }
+
+      .status-panel > div {
+        min-width: 0;
+        padding: 14px 16px;
+        background: rgba(8, 16, 24, 0.86);
+      }
+
+      .status-panel strong,
+      .status-panel small {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+
+      .status-panel strong {
+        margin-top: 5px;
+        font-size: 1.08rem;
+      }
+
+      .status-panel small {
+        margin-top: 4px;
+        color: #9ebbc1;
+      }
+
+      .viewport-shell {
+        position: relative;
+        min-height: 460px;
+        background:
+          radial-gradient(circle at 50% 18%, rgba(43, 201, 255, 0.12), transparent 35%),
+          linear-gradient(180deg, #0a1820 0%, #081018 100%);
+      }
+
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        min-height: 460px;
+        cursor: grab;
+      }
+
+      canvas.dragging {
+        cursor: grabbing;
+      }
+
+      .hint {
+        position: absolute;
+        right: 18px;
+        bottom: 14px;
+        color: #9ebbc1;
+        font-size: 0.82rem;
+      }
+
+      .mini-info {
+        position: absolute;
+        left: 16px;
+        bottom: 14px;
+        z-index: 1;
+        width: min(310px, calc(100vw - 32px));
+        padding: 10px 12px;
+        border: 1px solid rgba(190, 230, 238, 0.2);
+        border-radius: 8px;
+        background: rgba(8, 16, 24, 0.78);
+        color: #d8eef2;
+        font-size: 0.8rem;
+        line-height: 1.35;
+      }
+
+      .mini-info strong,
+      .mini-info span {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+
+      .mini-info span {
+        color: #aecad1;
+      }
+
+      .selected-info {
+        position: absolute;
+        right: 16px;
+        bottom: 14px;
+        z-index: 1;
+        width: min(340px, calc(100vw - 32px));
+        padding: 10px 12px;
+        border: 1px solid rgba(190, 230, 238, 0.2);
+        border-radius: 8px;
+        background: rgba(8, 16, 24, 0.88);
+        color: #eef6f8;
+        font-size: 0.82rem;
+        line-height: 1.35;
+      }
+
+      .selected-info strong,
+      .selected-info span {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+
+      .selected-info span {
+        color: #b9d2d7;
+      }
+
+      .node-tooltip {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 2;
+        width: min(290px, calc(100vw - 32px));
+        padding: 10px 12px;
+        border: 1px solid rgba(190, 230, 238, 0.26);
+        border-radius: 8px;
+        background: rgba(8, 16, 24, 0.92);
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.34);
+        color: #eef6f8;
+        font-size: 0.82rem;
+        line-height: 1.35;
+        pointer-events: none;
+      }
+
+      .node-tooltip strong,
+      .node-tooltip span {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+
+      .node-tooltip span {
+        color: #b9d2d7;
+      }
+
+      @media (max-width: 860px) {
+        .top-bar {
+          align-items: start;
+          flex-direction: column;
+          padding: 18px 18px 12px;
+        }
+
+        .legend {
+          justify-content: start;
+        }
+
+        .status-panel {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          padding-inline: 18px;
+        }
+
+        canvas {
+          height: 62vh;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .status-panel {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="tool-shell">
+      <header class="top-bar">
+        <div>
+          <span class="eyebrow">Options Gravity Engine</span>
+          <h1>Options Gravity Viewer</h1>
+        </div>
+        <div class="legend" aria-label="Surface legend">
+          <span><i class="call"></i>Call premium</span>
+          <span><i class="put"></i>Put premium</span>
+          <span><i class="equilibrium"></i>Equilibrium valley</span>
+          <span><i class="mass"></i>Mass / gamma heat</span>
+          <span><i class="anomaly"></i>Premium anomaly</span>
+          <span><i class="spread"></i>Spread / Black-Scholes deviation</span>
+          <span><i class="node"></i>Node info</span>
+        </div>
+      </header>
+
+      <section id="status-panel" class="status-panel" aria-label="Market status"></section>
+
+      <section class="viewport-shell" aria-label="Offline pseudo-3D options terrain">
+        <canvas id="terrain" width="1400" height="820"></canvas>
+        <div id="node-tooltip" class="node-tooltip" hidden></div>
+        <div id="mini-info" class="mini-info" aria-live="polite"></div>
+        <div id="selected-info" class="selected-info" aria-live="polite"></div>
+        <div class="hint">Offline fallback: live Binance attempt, synthetic fallback, mouse drag rotation</div>
+      </section>
+    </main>
+
+    <script>
+      const DEFAULT_UNDERLYING = "BTCUSDT";
+      const BINANCE_EAPI_BASE = "/api/binance";
+      const expirations = [7, 14, 30, 60, 90];
+      const state = {
+        snapshot: null,
+        equilibrium: [],
+        gravity: null,
+        nodes: [],
+        rotationYaw: -0.7,
+        rotationPitch: 0.52,
+        dragging: false,
+        pinnedNode: null,
+        hoveredNode: null,
+        lastPointer: { x: 0, y: 0 }
+      };
+
+      async function loadBinanceOptionsSnapshot(underlying = DEFAULT_UNDERLYING) {
+        renderLoading(underlying);
+
+        try {
+          const [exchangeInfo, ticker] = await Promise.all([
+            fetch(`${BINANCE_EAPI_BASE}/eapi/v1/exchangeInfo`).then(assertJson),
+            fetch(`${BINANCE_EAPI_BASE}/eapi/v1/ticker?underlying=${encodeURIComponent(underlying)}`).then(assertJson)
+          ]);
+          const snapshot = buildBinanceOptionsSnapshot({ exchangeInfo, ticker, underlying });
+          if (!snapshot.points.length) throw new Error("no option points");
+          return snapshot;
+        } catch (error) {
+          const fallback = generateSyntheticSnapshot({ underlying: underlying.startsWith("BTC") ? 68000 : 4200, drift: 28 });
+          return {
+            ...fallback,
+            dataMode: "fallback",
+            requestedUnderlying: underlying,
+            statusText: `Synthetic fallback: ${error && error.message ? error.message : "Binance unavailable"}`,
+            source: "synthetic"
+          };
+        }
+      }
+
+      function buildBinanceOptionsSnapshot({ exchangeInfo, ticker, underlying = DEFAULT_UNDERLYING, now = new Date() }) {
+        const contracts = parseContracts(exchangeInfo, underlying, now);
+        const tickers = parseTickers(ticker);
+        const tickerBySymbol = new Map(tickers.map((item) => [item.symbol, item]));
+        const liveUnderlying = estimateUnderlying(contracts, tickerBySymbol);
+        const pairMap = new Map();
+
+        contracts.forEach((contract) => {
+          const key = `${contract.expirationMs}:${contract.strike}`;
+          const pair = pairMap.get(key) || {};
+          if (contract.type === "C") pair.call = contract;
+          else pair.put = contract;
+          pairMap.set(key, pair);
+        });
+
+        const snapshotExpirations = uniqueSorted(contracts.map((contract) => contract.expirationDays));
+        const prices = uniqueSorted(contracts.map((contract) => contract.strike));
+        const expirationIndex = new Map(snapshotExpirations.map((days, index) => [days, index]));
+        const points = [];
+
+        pairMap.forEach((pair) => {
+          const base = pair.call || pair.put;
+          if (!base) return;
+          const callTicker = pair.call ? tickerBySymbol.get(pair.call.symbol) : null;
+          const putTicker = pair.put ? tickerBySymbol.get(pair.put.symbol) : null;
+          const tau = Math.max(base.expirationDays / 365, 1 / 365);
+          const liveGamma = firstFinite(callTicker && callTicker.gamma, putTicker && putTicker.gamma);
+          const gamma = liveGamma === undefined ? deriveGamma(base.strike, liveUnderlying, tau) : liveGamma;
+          const callPremium = callTicker ? callTicker.premium : 0;
+          const putPremium = putTicker ? putTicker.premium : 0;
+          if (!(callPremium > 0 || putPremium > 0)) return;
+
+          points.push({
+            symbol: (pair.call && pair.call.symbol) || (pair.put && pair.put.symbol),
+            callSymbol: pair.call && pair.call.symbol,
+            putSymbol: pair.put && pair.put.symbol,
+            expirationDate: base.expirationDate,
+            expirationDays: base.expirationDays,
+            timeIndex: expirationIndex.get(base.expirationDays) || 0,
+            price: base.strike,
+            callPremium,
+            putPremium,
+            gamma: round(gamma, 6),
+            gammaSource: liveGamma === undefined ? "derived" : "live",
+            openInterest: Math.round((callTicker ? callTicker.openInterest : 0) + (putTicker ? putTicker.openInterest : 0)),
+            volume: Math.round((callTicker ? callTicker.volume : 0) + (putTicker ? putTicker.volume : 0)),
+            source: "Binance EAPI"
+          });
+        });
+
+        return {
+          id: `binance-${underlying}-${now.getTime()}`,
+          dataMode: "live",
+          statusText: "Live Binance",
+          source: "Binance EAPI",
+          requestedUnderlying: underlying,
+          underlying: round(liveUnderlying, 2),
+          generatedAt: now.toISOString(),
+          expirations: snapshotExpirations,
+          prices,
+          points: points.sort((a, b) => a.expirationDays - b.expirationDays || a.price - b.price)
+        };
+      }
+
+      function parseContracts(exchangeInfo, requestedUnderlying, now) {
+        const candidates = []
+          .concat(Array.isArray(exchangeInfo && exchangeInfo.optionSymbols) ? exchangeInfo.optionSymbols : [])
+          .concat(Array.isArray(exchangeInfo && exchangeInfo.optionContracts) ? exchangeInfo.optionContracts : [])
+          .concat(Array.isArray(exchangeInfo && exchangeInfo.symbols) ? exchangeInfo.symbols : [])
+          .concat(Array.isArray(exchangeInfo && exchangeInfo.data) ? exchangeInfo.data : []);
+
+        return candidates
+          .map((raw) => parseContract(raw || {}, requestedUnderlying, now))
+          .filter(Boolean);
+      }
+
+      function parseContract(record, requestedUnderlying, now) {
+        const symbol = stringValue(record.symbol);
+        const parsed = symbol ? parseOptionSymbol(symbol) : null;
+        if (!symbol || !parsed) return null;
+        const normalizedUnderlying = normalizeUnderlying(stringValue(record.underlying, record.underlyingAsset, record.baseAsset, parsed.underlying) || "");
+        if (normalizedUnderlying && normalizedUnderlying !== normalizeUnderlying(requestedUnderlying)) return null;
+        const strike = numberValue(record.strikePrice, record.strike, parsed.strike);
+        const type = optionTypeValue(record.side, record.type, record.optionType, parsed.type);
+        const expirationMs = expirationValue(record.expiryDate, record.expiration, record.expirationTime, record.deliveryDate, parsed.expirationMs);
+        if (!Number.isFinite(strike) || !type || !Number.isFinite(expirationMs)) return null;
+        return {
+          symbol,
+          underlying: normalizedUnderlying,
+          expirationDate: new Date(expirationMs).toISOString().slice(0, 10),
+          expirationMs,
+          expirationDays: Math.max(1, Math.ceil((expirationMs - now.getTime()) / 86400000)),
+          strike,
+          type
+        };
+      }
+
+      function parseTickers(payload) {
+        const candidates = Array.isArray(payload)
+          ? payload
+          : []
+              .concat(Array.isArray(payload && payload.data) ? payload.data : [])
+              .concat(Array.isArray(payload && payload.tickers) ? payload.tickers : []);
+
+        return candidates
+          .map((record) => {
+            const symbol = stringValue(record && record.symbol);
+            if (!symbol) return null;
+            const bid = numberValue(record.bidPrice, record.bid);
+            const ask = numberValue(record.askPrice, record.ask);
+            const mid = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0 ? (bid + ask) / 2 : undefined;
+            return {
+              symbol,
+              premium: round(firstPositive(record.markPrice, record.mark, record.lastPrice, record.price, mid, bid, ask) || 0, 4),
+              gamma: firstFinite(record.gamma, record.Gamma),
+              openInterest: firstFinite(record.openInterest, record.openInterestAmount, record.OI, record.oi) || 0,
+              volume: firstFinite(record.volume, record.amount, record.tradeVolume) || 0,
+              underlyingPrice: firstPositive(record.underlyingPrice)
+            };
+          })
+          .filter(Boolean);
+      }
+
+      function generateSyntheticSnapshot(config = {}) {
+        const underlying = config.underlying || 4200;
+        const priceSteps = config.priceSteps || 35;
+        const drift = config.drift || 0;
+        const minPrice = underlying * 0.82;
+        const maxPrice = underlying * 1.18;
+        const prices = Array.from({ length: priceSteps }, (_, index) => round(minPrice + ((maxPrice - minPrice) / (priceSteps - 1)) * index, 2));
+        const points = [];
+
+        expirations.forEach((expirationDays, timeIndex) => {
+          const tau = Math.max(expirationDays / 365, 0.01);
+          const equilibriumShift = drift + Math.sin(timeIndex * 0.8 + drift / 40) * underlying * 0.018;
+          const gravityRidge = underlying + drift * 0.75 + Math.cos(timeIndex * 0.65) * underlying * 0.035;
+
+          prices.forEach((price) => {
+            const moneyness = (price - underlying - equilibriumShift) / underlying;
+            const timeValue = underlying * (0.018 + Math.sqrt(tau) * 0.055);
+            const skew = moneyness * underlying * 0.34;
+            const intrinsicCall = Math.max(underlying - price, 0);
+            const intrinsicPut = Math.max(price - underlying, 0);
+            const gammaPeak = gaussian(price, gravityRidge, underlying * (0.045 + tau * 0.08));
+            const secondaryPeak = gaussian(price, underlying * 0.96 + drift * 0.35, underlying * 0.08);
+
+            points.push({
+              symbol: `SYN-${expirationDays}-${price}`,
+              callSymbol: `SYN-${expirationDays}-${price}-C`,
+              putSymbol: `SYN-${expirationDays}-${price}-P`,
+              expirationDate: `${expirationDays}d`,
+              expirationDays,
+              timeIndex,
+              price,
+              callPremium: round(Math.max(1, intrinsicCall + timeValue - skew), 2),
+              putPremium: round(Math.max(1, intrinsicPut + timeValue + skew), 2),
+              gamma: round(0.015 + gammaPeak * (0.45 + tau * 0.3), 5),
+              gammaSource: "synthetic",
+              openInterest: Math.round(250 + 4300 * gammaPeak + 1400 * secondaryPeak + timeIndex * 120),
+              volume: Math.round(35 + 850 * gaussian(price, underlying + drift, underlying * 0.07) + 18 * timeIndex),
+              source: "synthetic"
+            });
+          });
+        });
+
+        return {
+          id: "synthetic-offline",
+          dataMode: "fallback",
+          statusText: "Synthetic fallback",
+          source: "synthetic",
+          requestedUnderlying: "offline",
+          underlying,
+          generatedAt: new Date().toISOString(),
+          expirations,
+          prices,
+          points
+        };
+      }
+
+      function calculateEquilibriumCurve(snapshot) {
+        return snapshot.expirations.map((expirationDays) => {
+          const slice = snapshot.points.filter((point) => point.expirationDays === expirationDays);
+          const valley = slice.reduce((best, point) => {
+            const bestDistance = Math.abs(best.callPremium - best.putPremium);
+            const distance = Math.abs(point.callPremium - point.putPremium);
+            return distance < bestDistance ? point : best;
+          });
+
+          return {
+            expirationDays,
+            timeIndex: valley.timeIndex,
+            price: valley.price,
+            distance: Math.abs(valley.callPremium - valley.putPremium)
+          };
+        });
+      }
+
+      function calculateGravity(snapshot) {
+        let totalMass = 0;
+        const weighted = { x: 0, y: 0, z: 0 };
+
+        snapshot.points.forEach((point) => {
+          const mass = calculatePointMass(point);
+          totalMass += mass;
+          weighted.x += point.expirationDays * mass;
+          weighted.y += point.price * mass;
+          weighted.z += ((point.callPremium + point.putPremium) / 2) * mass;
+        });
+
+        return {
+          totalMass,
+          centerOfMass: totalMass
+            ? {
+                x: weighted.x / totalMass,
+                y: weighted.y / totalMass,
+                z: weighted.z / totalMass
+              }
+            : { x: 0, y: snapshot.underlying || 0, z: 0 }
+        };
+      }
+
+      function buildVisualSnapshot(snapshot, options = {}) {
+        const strikeWindowPct = options.strikeWindowPct || 0.25;
+        const maxExpirations = options.maxExpirations || 8;
+        const maxExpirationDays = options.maxExpirationDays || 30;
+        const strikeSteps = options.strikeSteps || 61;
+        const strikeMin = snapshot.underlying * (1 - strikeWindowPct);
+        const strikeMax = snapshot.underlying * (1 + strikeWindowPct);
+        const clippedPoints = snapshot.points.filter((point) => point.price >= strikeMin && point.price <= strikeMax && point.expirationDays <= maxExpirationDays);
+        const sourcePoints = clippedPoints.length ? clippedPoints : snapshot.points;
+        const visualExpirations = uniqueSorted(sourcePoints.map((point) => point.expirationDays)).slice(0, maxExpirations);
+        const clippedStrikes = sourcePoints.map((point) => point.price).filter((price) => price >= strikeMin && price <= strikeMax);
+        const minStrike = clippedStrikes.length ? Math.max(strikeMin, Math.min(...clippedStrikes)) : strikeMin;
+        const maxStrike = clippedStrikes.length ? Math.min(strikeMax, Math.max(...clippedStrikes)) : strikeMax;
+        const low = Number.isFinite(minStrike) && minStrike < maxStrike ? minStrike : snapshot.underlying * 0.9;
+        const high = Number.isFinite(maxStrike) && maxStrike > low ? maxStrike : snapshot.underlying * 1.1;
+        const regularPrices = Array.from({ length: strikeSteps }, (_, index) => round(low + ((high - low) / (strikeSteps - 1)) * index, 2));
+        const rawPrices = sourcePoints.map((point) => round(point.price, 2)).filter((price) => price >= low && price <= high);
+        const visualPrices = [...new Set([...regularPrices, ...rawPrices])].sort((a, b) => a - b);
+        const points = [];
+
+        visualExpirations.forEach((expirationDays, timeIndex) => {
+          const expirationSlice = sourcePoints.filter((point) => point.expirationDays === expirationDays);
+          visualPrices.forEach((price) => {
+            const call = resolveVisualPremium(sourcePoints, visualExpirations, visualPrices, expirationDays, price, "callPremium", snapshot.source);
+            const put = resolveVisualPremium(sourcePoints, visualExpirations, visualPrices, expirationDays, price, "putPremium", snapshot.source);
+            if (!call || !put) return;
+            const anchor = findNearestSourcePoint(sourcePoints, expirationDays, price);
+            const sourceLabel =
+              call.source === "interpolated" || put.source === "interpolated"
+                ? `${snapshot.source || "snapshot"} / interpolated visual`
+                : `${snapshot.source || "snapshot"} / displayed live`;
+
+            points.push({
+              symbol: anchor && anchor.symbol,
+              callSymbol: anchor && anchor.callSymbol,
+              putSymbol: anchor && anchor.putSymbol,
+              expirationDate: (anchor && anchor.expirationDate) || (expirationSlice[0] && expirationSlice[0].expirationDate),
+              expirationDays,
+              timeIndex,
+              price: round(price, 2),
+              callPremium: round(call.value, 4),
+              putPremium: round(put.value, 4),
+              gamma: anchor && anchor.gamma > 0 ? anchor.gamma : deriveGamma(price, snapshot.underlying, Math.max(expirationDays / 365, 1 / 365)),
+              gammaSource: anchor && anchor.gammaSource ? anchor.gammaSource : "derived",
+              openInterest: Math.max(0, Math.round((anchor && anchor.openInterest) || 0)),
+              volume: Math.max(0, Math.round((anchor && anchor.volume) || 0)),
+              source: sourceLabel
+            });
+          });
+        });
+        assignVisualAnomalies(points, visualExpirations, visualPrices);
+
+        return {
+          ...snapshot,
+          id: `${snapshot.id || "snapshot"}-visual`,
+          source: snapshot.source ? `${snapshot.source} visual terrain` : "visual terrain",
+          expirations: visualExpirations,
+          prices: visualPrices,
+          points,
+          strikeMin,
+          strikeMax
+        };
+      }
+
+      function assignVisualAnomalies(points, visualExpirations, visualPrices) {
+        visualExpirations.forEach((expirationDays) => {
+          visualPrices.forEach((price, priceIndex) => {
+            const point = points.find((candidate) => candidate.expirationDays === expirationDays && Math.abs(candidate.price - price) <= Math.max(0.01, price * 0.000001));
+            if (!point) return;
+            const callNorm = localNorm(points, expirationDays, priceIndex, visualPrices, "callPremium");
+            const putNorm = localNorm(points, expirationDays, priceIndex, visualPrices, "putPremium");
+            const callAnomaly = anomalyRatio(point.callPremium, callNorm);
+            const putAnomaly = anomalyRatio(point.putPremium, putNorm);
+            const anomalyScore = Math.max(callAnomaly, putAnomaly);
+            point.callPremiumNorm = callNorm;
+            point.putPremiumNorm = putNorm;
+            point.anomalyScore = anomalyScore;
+            if (anomalyScore > 0) point.anomalySide = callAnomaly > 0 && putAnomaly > 0 ? "both" : callAnomaly >= putAnomaly ? "call" : "put";
+          });
+        });
+      }
+
+      function localNorm(points, expirationDays, priceIndex, visualPrices, key) {
+        const values = [];
+        for (let index = Math.max(0, priceIndex - 5); index <= Math.min(visualPrices.length - 1, priceIndex + 5); index += 1) {
+          if (index === priceIndex) continue;
+          const neighbor = points.find((point) => point.expirationDays === expirationDays && Math.abs(point.price - visualPrices[index]) <= Math.max(0.01, visualPrices[index] * 0.000001));
+          if (neighbor && neighbor[key] > 0) values.push(neighbor[key]);
+        }
+        if (values.length < 3) {
+          points.filter((point) => point.expirationDays === expirationDays && point[key] > 0).forEach((point) => values.push(point[key]));
+        }
+        return values.length >= 3 ? median(values) : undefined;
+      }
+
+      function anomalyRatio(premium, norm) {
+        if (!(premium > 0) || !(norm > 0)) return 0;
+        const ratio = premium / norm;
+        return ratio >= 1.35 ? round(ratio - 1, 4) : 0;
+      }
+
+      function resolveVisualPremium(points, visualExpirations, visualPrices, expirationDays, price, key, source) {
+        const exact = points.find((point) => point.expirationDays === expirationDays && Math.abs(point.price - price) <= Math.max(0.01, price * 0.000001) && point[key] > 0);
+        if (exact) return { value: exact[key], source: source === "synthetic" ? "synthetic" : "live" };
+
+        const strikeStep = medianStep(visualPrices);
+        const expirationStep = medianStep(visualExpirations);
+        const candidates = points
+          .filter((point) => point[key] > 0)
+          .map((point) => {
+            const strikeDistance = Math.abs(point.price - price) / Math.max(strikeStep, 1);
+            const expirationDistance = Math.abs(point.expirationDays - expirationDays) / Math.max(expirationStep, 1);
+            return {
+              point,
+              distance: Math.hypot(strikeDistance, expirationDistance * 1.6),
+              sameExpiration: point.expirationDays === expirationDays
+            };
+          })
+          .filter((candidate) => candidate.distance <= 2.75 || (candidate.sameExpiration && candidate.distance <= 4.2))
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, 6);
+
+        if (!candidates.length) return null;
+        const weighted = candidates.reduce(
+          (acc, candidate) => {
+            const weight = 1 / Math.max(candidate.distance, 0.35);
+            acc.value += candidate.point[key] * weight;
+            acc.weight += weight;
+            return acc;
+          },
+          { value: 0, weight: 0 }
+        );
+        return weighted.weight > 0 ? { value: weighted.value / weighted.weight, source: "interpolated" } : null;
+      }
+
+      function findNearestSourcePoint(points, expirationDays, price) {
+        return points
+          .map((point) => ({
+            point,
+            distance: Math.hypot((point.price - price) / Math.max(price, 1), (point.expirationDays - expirationDays) / 365)
+          }))
+          .sort((a, b) => a.distance - b.distance)[0]?.point;
+      }
+
+      function medianStep(values) {
+        const steps = values.slice(1).map((value, index) => Math.abs(value - values[index])).filter((step) => step > 0);
+        if (!steps.length) return 1;
+        return steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)];
+      }
+
+      function renderLoading(underlying) {
+        const snapshot = {
+          dataMode: "loading",
+          statusText: "Loading Binance EAPI",
+          requestedUnderlying: underlying,
+          underlying: underlying.startsWith("BTC") ? 68000 : 4200,
+          generatedAt: new Date().toISOString()
+        };
+        renderStatus(snapshot, [{ price: snapshot.underlying, expirationDays: 0 }], { centerOfMass: { x: 0, y: snapshot.underlying, z: 0 } });
+      }
+
+      function renderStatus(snapshot, equilibrium, gravity) {
+        const status = document.getElementById("status-panel");
+        const mode = snapshot.dataMode === "live" ? "Live Binance" : snapshot.dataMode === "loading" ? "Loading" : "Fallback synthetic";
+        const updated = snapshot.generatedAt ? new Date(snapshot.generatedAt).toLocaleTimeString("en-US") : "pending";
+        const anomalyCount = snapshot.points.filter((point) => (point.anomalyScore || 0) > 0).length;
+        status.innerHTML = [
+          ["Mode", mode, snapshot.statusText || snapshot.source || "market snapshot"],
+          ["Underlying", formatPrice(snapshot.underlying), `${snapshot.requestedUnderlying || "synthetic"} / ${updated}`],
+          ["Center of mass", formatPrice(gravity.centerOfMass.y), `${gravity.centerOfMass.x.toFixed(1)}d / z ${gravity.centerOfMass.z.toFixed(1)}`],
+          ["Equilibrium", equilibrium[0] ? formatPrice(equilibrium[0].price) : "n/a", equilibrium[0] ? `${equilibrium[0].expirationDays}d valley` : "insufficient displayed data"],
+          ["Visual domain", `Next ${Math.max(...snapshot.expirations).toFixed(0)}d`, `${snapshot.expirations.length} expiries / ${snapshot.prices.length} strikes / ${snapshot.points.length} points / ${anomalyCount} hot`]
+        ]
+          .map(([label, value, detail]) => `<div><span class="label">${label}</span><strong>${value}</strong><small>${detail}</small></div>`)
+          .join("");
+      }
+
+      function drawTerrain(snapshot, equilibrium, gravity) {
+        const canvas = document.getElementById("terrain");
+        const ctx = canvas.getContext("2d");
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.max(900, Math.floor(rect.width * ratio));
+        canvas.height = Math.max(560, Math.floor(rect.height * ratio));
+        ctx.scale(ratio, ratio);
+
+        const width = canvas.width / ratio;
+        const height = canvas.height / ratio;
+        const origin = { x: width * 0.5, y: height * 0.66 };
+        const minPrice = Math.min(...snapshot.prices);
+        const maxPrice = Math.max(...snapshot.prices);
+        const maxExpiration = Math.max(...snapshot.expirations);
+        const xScale = width * 0.0062;
+        const zScale = width * 0.00042;
+        const yScale = height * 0.00065;
+        state.nodes = [];
+
+        ctx.clearRect(0, 0, width, height);
+        drawGrid(ctx, origin, width, height, project);
+        drawAxisGuides();
+        drawMassHeat();
+        drawAnomalyHeatmap();
+        drawSurface("callPremium", "#2bc9ff", -18);
+        drawSurface("putPremium", "#ff7a66", 18);
+        drawEquilibrium();
+        drawInfoNodes();
+        drawCenterOfMass();
+        exposeFirstNode();
+
+        function project(expirationDays, price, premium, offset = 0) {
+          const x = (expirationDays - maxExpiration / 2) * xScale;
+          const z = (price - (minPrice + maxPrice) / 2) * zScale + offset;
+          const y = premium * yScale;
+          const cosYaw = Math.cos(state.rotationYaw);
+          const sinYaw = Math.sin(state.rotationYaw);
+          const cosPitch = Math.cos(state.rotationPitch);
+          const sinPitch = Math.sin(state.rotationPitch);
+          const rx = x * cosYaw - z * sinYaw;
+          const rz = x * sinYaw + z * cosYaw;
+          const ry = y * cosPitch - rz * sinPitch;
+          const depth = y * sinPitch + rz * cosPitch;
+          return {
+            x: origin.x + rx,
+            y: origin.y - ry + depth * 0.32,
+            depth
+          };
+        }
+
+        function drawSurface(key, color, offset) {
+          ctx.lineWidth = 1.15;
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.58;
+
+          snapshot.expirations.forEach((expirationDays) => {
+            const slice = snapshot.points.filter((point) => point.expirationDays === expirationDays).sort((a, b) => a.price - b.price);
+            ctx.beginPath();
+            slice.forEach((point, index) => {
+              const p = project(point.expirationDays, point.price, point[key], offset);
+              if (index === 0) ctx.moveTo(p.x, p.y);
+              else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+          });
+
+          snapshot.prices.forEach((price) => {
+            const slice = snapshot.points.filter((point) => point.price === price).sort((a, b) => a.expirationDays - b.expirationDays);
+            if (slice.length < 2) return;
+            ctx.beginPath();
+            slice.forEach((point, index) => {
+              const p = project(point.expirationDays, point.price, point[key], offset);
+              if (index === 0) ctx.moveTo(p.x, p.y);
+              else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+          });
+
+          ctx.globalAlpha = 1;
+        }
+
+        function drawMassHeat() {
+          const maxMass = Math.max(1, ...snapshot.points.map((point) => calculatePointMass(point)));
+          const stride = Math.max(1, Math.ceil(snapshot.points.length / 900));
+          snapshot.points.forEach((point, index) => {
+            if (index % stride !== 0) return;
+            const mass = calculatePointMass(point);
+            if (!(mass > 0)) return;
+            const p = project(point.expirationDays, point.price, 0, 0);
+            const normalized = Math.sqrt(mass / maxMass);
+            ctx.fillStyle = `rgba(255, 209, 102, ${0.08 + normalized * 0.2})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y + 18, 7 + normalized * 17, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.save();
+          ctx.fillStyle = "#ffd166";
+          ctx.font = "700 12px Inter, system-ui, sans-serif";
+          ctx.fillText("Mass / gamma heat", 22, 28);
+          ctx.restore();
+        }
+
+        function drawAnomalyHeatmap() {
+          const maxAnomaly = Math.max(0, ...snapshot.points.map((point) => point.anomalyScore || 0));
+          if (!(maxAnomaly > 0)) return;
+          snapshot.points.forEach((point) => {
+            const score = point.anomalyScore || 0;
+            if (!(score > 0)) return;
+            const heat = Math.min(1, score / maxAnomaly);
+            const p = project(point.expirationDays, point.price, 0, 0);
+            const color = point.anomalySide === "put" ? "255,116,61" : point.anomalySide === "both" ? "255,236,92" : "255,79,216";
+            ctx.fillStyle = `rgba(${color}, ${0.16 + heat * 0.36})`;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y + 4, 10 + heat * 22, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.save();
+          ctx.fillStyle = "#ff4fd8";
+          ctx.font = "700 12px Inter, system-ui, sans-serif";
+          ctx.fillText("Premium anomaly heatmap", 22, 46);
+          ctx.restore();
+        }
+
+        function drawAxisGuides() {
+          ctx.save();
+          ctx.strokeStyle = "rgba(160, 210, 220, 0.6)";
+          ctx.fillStyle = "#dceff2";
+          ctx.lineWidth = 1.4;
+
+          const xAxisStart = project(snapshot.expirations[0], snapshot.underlying, 0, 0);
+          const xAxisEnd = project(snapshot.expirations[snapshot.expirations.length - 1], snapshot.underlying, 0, 0);
+          ctx.beginPath();
+          ctx.moveTo(xAxisStart.x, xAxisStart.y);
+          ctx.lineTo(xAxisEnd.x, xAxisEnd.y);
+          ctx.stroke();
+          drawAxisLabel("Expiration / time", xAxisEnd.x - 88, xAxisEnd.y - 14);
+
+          const zAxisStart = project(snapshot.expirations[0], Math.min(...snapshot.prices), 0, 0);
+          const zAxisEnd = project(snapshot.expirations[0], Math.max(...snapshot.prices), 0, 0);
+          ctx.beginPath();
+          ctx.moveTo(zAxisStart.x, zAxisStart.y);
+          ctx.lineTo(zAxisEnd.x, zAxisEnd.y);
+          ctx.stroke();
+          drawAxisLabel("Strike / underlying price", zAxisEnd.x + 10, zAxisEnd.y - 8);
+
+          const premiumMax = Math.max(...snapshot.points.map((point) => Math.max(point.callPremium, point.putPremium)));
+          const yAxisTop = project(snapshot.expirations[0], snapshot.underlying, premiumMax, 0);
+          ctx.beginPath();
+          ctx.moveTo(origin.x, origin.y);
+          ctx.lineTo(yAxisTop.x, yAxisTop.y);
+          ctx.stroke();
+          drawAxisLabel("Premium", yAxisTop.x + 8, yAxisTop.y + 4);
+          const underlyingStart = project(snapshot.expirations[0], snapshot.underlying, 0, 0);
+          const underlyingEnd = project(snapshot.expirations[snapshot.expirations.length - 1], snapshot.underlying, 0, 0);
+          ctx.strokeStyle = "rgba(174, 217, 228, 0.82)";
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(underlyingStart.x, underlyingStart.y);
+          ctx.lineTo(underlyingEnd.x, underlyingEnd.y);
+          ctx.stroke();
+          drawAxisLabel(`Underlying ${formatPrice(snapshot.underlying)}`, underlyingStart.x + 10, underlyingStart.y + 18);
+          ctx.restore();
+        }
+
+        function drawAxisLabel(text, x, y) {
+          ctx.save();
+          ctx.font = "700 12px Inter, system-ui, sans-serif";
+          ctx.fillStyle = "#dceff2";
+          ctx.fillText(text, x, y);
+          ctx.restore();
+        }
+
+        function drawEquilibrium() {
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "#f8f45f";
+          ctx.shadowColor = "rgba(248, 244, 95, 0.45)";
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          equilibrium.forEach((point, index) => {
+            const p = project(point.expirationDays, point.price, 180, 0);
+            if (index === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          });
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+
+        function drawInfoNodes() {
+          const stride = Math.max(1, Math.ceil(snapshot.points.length / 420));
+          snapshot.points.forEach((point, index) => {
+            if (index % stride !== 0) return;
+            const p = project(point.expirationDays, point.price, (point.callPremium + point.putPremium) / 2, 0);
+            const mass = calculatePointMass(point);
+            const radius = clamp(3.5 + Math.log10(Math.max(mass, 1)) * 0.18, 4, 7);
+            state.nodes.push({ x: p.x, y: p.y, radius, hitRadius: radius + 20, point, mass });
+            ctx.fillStyle = point.callPremium >= point.putPremium ? "#d9f7ff" : "#ffd9d2";
+            ctx.strokeStyle = "rgba(8,16,24,0.72)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
+        }
+
+        function drawCenterOfMass() {
+          const p = project(gravity.centerOfMass.x, gravity.centerOfMass.y, gravity.centerOfMass.z, 0);
+          ctx.strokeStyle = "rgba(255,255,255,0.66)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(p.x, origin.y + 38);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+
+          ctx.fillStyle = "#ffffff";
+          ctx.shadowColor = "rgba(43, 201, 255, 0.75)";
+          ctx.shadowBlur = 18;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+        }
+
+        function exposeFirstNode() {
+          const visibleNode =
+            state.nodes.find((node) => node.x > 20 && node.x < width - 20 && node.y > 20 && node.y < height - 20) || state.nodes[0];
+          if (visibleNode) renderMiniInfo(visibleNode);
+        }
+      }
+
+      function drawGrid(ctx, origin, width, height, project) {
+        ctx.strokeStyle = "rgba(140, 190, 200, 0.16)";
+        ctx.lineWidth = 1;
+        for (let i = -8; i <= 8; i += 1) {
+          const a = project(i * 10, 0, 0, -220);
+          const b = project(i * 10, 0, 0, 220);
+          ctx.beginPath();
+          ctx.moveTo(origin.x + (a.x - origin.x), origin.y + height * 0.06 + (a.y - origin.y) * 0.18);
+          ctx.lineTo(origin.x + (b.x - origin.x), origin.y + height * 0.06 + (b.y - origin.y) * 0.18);
+          ctx.stroke();
+        }
+        for (let i = -8; i <= 8; i += 1) {
+          ctx.beginPath();
+          ctx.moveTo(origin.x - width * 0.28 + i * 18, origin.y + i * 6);
+          ctx.lineTo(origin.x + width * 0.28 + i * 18, origin.y + i * 6);
+          ctx.stroke();
+        }
+      }
+
+      function bindMouseRotation() {
+        const canvas = document.getElementById("terrain");
+        canvas.addEventListener("pointerdown", (event) => {
+          state.dragging = true;
+          canvas.classList.add("dragging");
+          state.lastPointer = { x: event.clientX, y: event.clientY };
+          canvas.setPointerCapture(event.pointerId);
+        });
+
+          canvas.addEventListener("pointermove", (event) => {
+          const rect = canvas.getBoundingClientRect();
+          const local = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+          if (state.dragging) {
+            const dx = event.clientX - state.lastPointer.x;
+            const dy = event.clientY - state.lastPointer.y;
+            state.rotationYaw += dx * 0.008;
+            state.rotationPitch = clamp(state.rotationPitch + dy * 0.004, 0.18, 1.1);
+            state.lastPointer = { x: event.clientX, y: event.clientY };
+            redraw();
+          } else if (!state.pinnedNode) {
+            state.hoveredNode = findNearestNode(local);
+            if (state.hoveredNode) renderTooltip(state.hoveredNode);
+            else hideTooltip();
+          }
+        });
+
+        canvas.addEventListener("pointerup", (event) => {
+          state.dragging = false;
+          canvas.classList.remove("dragging");
+          canvas.releasePointerCapture(event.pointerId);
+        });
+
+        canvas.addEventListener("pointerleave", () => {
+          state.dragging = false;
+          canvas.classList.remove("dragging");
+          if (!state.pinnedNode) hideTooltip();
+        });
+
+        canvas.addEventListener("click", (event) => {
+          const rect = canvas.getBoundingClientRect();
+          const nearest = findNearestNode({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+          state.pinnedNode = nearest && state.pinnedNode !== nearest ? nearest : null;
+          if (state.pinnedNode) renderTooltip(state.pinnedNode);
+          else hideTooltip();
+        });
+      }
+
+      function findNearestNode(pointer) {
+        let best = null;
+        let bestDistance = Infinity;
+        state.nodes.forEach((node) => {
+          const distance = Math.hypot(pointer.x - node.x, pointer.y - node.y);
+          if (distance < Math.max(44, node.hitRadius || node.radius + 20) && distance < bestDistance) {
+            best = node;
+            bestDistance = distance;
+          }
+        });
+        return best;
+      }
+
+      function renderTooltip(node) {
+        const tooltip = document.getElementById("node-tooltip");
+        const selected = document.getElementById("selected-info");
+        const point = node.point;
+        tooltip.hidden = false;
+        tooltip.style.transform = `translate(${Math.round(node.x + 14)}px, ${Math.round(node.y + 14)}px)`;
+        tooltip.innerHTML = `
+          <strong>${point.symbol || point.callSymbol || point.putSymbol || "Option node"}</strong>
+          <span>Call symbol ${point.callSymbol || "n/a"}</span>
+          <span>Put symbol ${point.putSymbol || "n/a"}</span>
+          <span>${point.expirationDate || point.expirationDays + "d"} / strike ${formatPrice(point.price)}</span>
+          <span>Call ${formatPrice(point.callPremium)} / Put ${formatPrice(point.putPremium)}</span>
+          <span>Gamma ${formatNumber(point.gamma, 6)} ${point.gammaSource === "derived" ? "(derived)" : ""}</span>
+          <span>OI ${formatNumber(point.openInterest, 0)} / Vol ${formatNumber(point.volume, 0)}</span>
+          <span>Mass ${formatNumber(node.mass, 0)} / Source ${point.source || "snapshot"}</span>
+          <span>Value ${valueSource(point)}</span>
+          <span>Anomaly ${formatAnomaly(point)}</span>
+        `;
+        selected.innerHTML = `
+          <strong>${point.symbol || point.callSymbol || point.putSymbol || "Selected node"}</strong>
+          <span>Expiration ${point.expirationDate || point.expirationDays + "d"} / strike ${formatPrice(point.price)}</span>
+          <span>Call ${formatPrice(point.callPremium)} / Put ${formatPrice(point.putPremium)}</span>
+          <span>Gamma ${formatNumber(point.gamma, 6)} / OI ${formatNumber(point.openInterest, 0)} / Vol ${formatNumber(point.volume, 0)}</span>
+          <span>Source ${point.source || "snapshot"} / ${point.gammaSource === "derived" ? "derived gamma" : "live gamma"}</span>
+          <span>Value ${valueSource(point)}</span>
+          <span>Anomaly ${formatAnomaly(point)}</span>
+        `;
+      }
+
+      function renderMiniInfo(node) {
+        const panel = document.getElementById("mini-info");
+        const point = node.point;
+        panel.innerHTML = `
+          <strong>${point.symbol || point.callSymbol || point.putSymbol || "Option node"}</strong>
+          <span>${point.expirationDate || point.expirationDays + "d"} / strike ${formatPrice(point.price)}</span>
+          <span>Call ${formatPrice(point.callPremium)} / Put ${formatPrice(point.putPremium)}</span>
+          <span>Gamma ${formatNumber(point.gamma, 6)} / OI ${formatNumber(point.openInterest, 0)} / Vol ${formatNumber(point.volume, 0)}</span>
+          <span>Source ${point.source || "snapshot"} / ${valueSource(point)}</span>
+          <span>Anomaly ${formatAnomaly(point)}</span>
+        `;
+      }
+
+      function hideTooltip() {
+        document.getElementById("node-tooltip").hidden = true;
+      }
+
+      function redraw() {
+        if (!state.snapshot || !state.gravity) return;
+        drawTerrain(state.snapshot, state.equilibrium, state.gravity);
+        if (state.pinnedNode) state.pinnedNode = null;
+      }
+
+      function parseOptionSymbol(symbol) {
+        const parts = symbol.split("-");
+        if (parts.length < 4) return null;
+        return {
+          underlying: parts[0],
+          expirationMs: parseCompactExpiry(parts[1]),
+          strike: Number(parts[2]),
+          type: optionTypeValue(parts[3])
+        };
+      }
+
+      function parseCompactExpiry(value) {
+        if (!/^\d{6}$/.test(value)) return Number.NaN;
+        const year = 2000 + Number(value.slice(0, 2));
+        const month = Number(value.slice(2, 4)) - 1;
+        const day = Number(value.slice(4, 6));
+        return Date.UTC(year, month, day, 8, 0, 0);
+      }
+
+      function expirationValue(...values) {
+        for (const value of values) {
+          const numeric = numberValue(value);
+          if (Number.isFinite(numeric)) return numeric < 10000000000 ? numeric * 1000 : numeric;
+          if (typeof value === "string") {
+            const parsed = Date.parse(value);
+            if (Number.isFinite(parsed)) return parsed;
+          }
+        }
+        return Number.NaN;
+      }
+
+      function estimateUnderlying(contracts, tickerBySymbol) {
+        const tickerUnderlyings = [...tickerBySymbol.values()].map((ticker) => ticker.underlyingPrice).filter((value) => value > 0);
+        if (tickerUnderlyings.length) return median(tickerUnderlyings);
+        const parity = [];
+        const pairs = new Map();
+        contracts.forEach((contract) => {
+          const ticker = tickerBySymbol.get(contract.symbol);
+          if (!ticker) return;
+          const key = `${contract.expirationMs}:${contract.strike}`;
+          const pair = pairs.get(key) || { strike: contract.strike };
+          if (contract.type === "C") pair.call = ticker;
+          else pair.put = ticker;
+          pairs.set(key, pair);
+        });
+        pairs.forEach((pair) => {
+          if (pair.call && pair.put) parity.push(pair.strike + pair.call.premium - pair.put.premium);
+        });
+        return parity.length ? median(parity) : median(contracts.map((contract) => contract.strike));
+      }
+
+      function deriveGamma(strike, underlying, tau) {
+        const width = Math.max(underlying * (0.035 + Math.sqrt(tau) * 0.08), 1);
+        const z = (strike - underlying) / width;
+        return 0.01 + Math.exp(-0.5 * z * z) * (0.32 / Math.sqrt(Math.max(tau, 0.01)));
+      }
+
+      function calculatePointMass(point) {
+        const baseMass = Math.max(0, point.openInterest * point.gamma * point.volume);
+        if (baseMass > 0) return baseMass;
+        const premiumEnergy = Math.max(0, point.callPremium + point.putPremium);
+        const liquidityEnergy = Math.max(0, point.openInterest + point.volume);
+        const derivedMass = premiumEnergy * Math.max(point.gamma, 0.000001) * Math.max(liquidityEnergy, 1);
+        return derivedMass > 0 ? derivedMass : 0;
+      }
+
+      function assertJson(response) {
+        if (!response.ok) throw new Error(`Binance request failed: ${response.status}`);
+        return response.json();
+      }
+
+      function stringValue(...values) {
+        for (const value of values) {
+          if (typeof value === "string" && value.trim()) return value.trim();
+        }
+        return undefined;
+      }
+
+      function numberValue(...values) {
+        for (const value of values) {
+          const numeric = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+          if (Number.isFinite(numeric)) return numeric;
+        }
+        return Number.NaN;
+      }
+
+      function firstFinite(...values) {
+        const numeric = numberValue(...values);
+        return Number.isFinite(numeric) ? numeric : undefined;
+      }
+
+      function firstPositive(...values) {
+        for (const value of values) {
+          const numeric = numberValue(value);
+          if (Number.isFinite(numeric) && numeric > 0) return numeric;
+        }
+        return undefined;
+      }
+
+      function optionTypeValue(...values) {
+        for (const value of values) {
+          if (typeof value !== "string") continue;
+          const normalized = value.toUpperCase();
+          if (normalized === "C" || normalized === "CALL") return "C";
+          if (normalized === "P" || normalized === "PUT") return "P";
+        }
+        return undefined;
+      }
+
+      function normalizeUnderlying(value) {
+        return String(value).replace(/[-_]/g, "").toUpperCase();
+      }
+
+      function uniqueSorted(values) {
+        return [...new Set(values.filter((value) => Number.isFinite(value)))].sort((a, b) => a - b);
+      }
+
+      function median(values) {
+        const sorted = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+        if (!sorted.length) return 0;
+        const middle = Math.floor(sorted.length / 2);
+        return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+      }
+
+      function gaussian(value, mean, sigma) {
+        const z = (value - mean) / sigma;
+        return Math.exp(-0.5 * z * z);
+      }
+
+      function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+      }
+
+      function round(value, decimals) {
+        const factor = 10 ** decimals;
+        return Math.round(value * factor) / factor;
+      }
+
+      function formatPrice(value) {
+        return Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
+      }
+
+      function formatNumber(value, maximumFractionDigits = 2) {
+        return Number(value).toLocaleString("en-US", { maximumFractionDigits });
+      }
+
+      function valueSource(point) {
+        const source = point.source || "";
+        if (source.includes("interpolated")) return "interpolated";
+        if (source.includes("derived")) return "derived";
+        if (source.includes("synthetic")) return "synthetic";
+        return "live";
+      }
+
+      function formatAnomaly(point) {
+        const score = point.anomalyScore || 0;
+        if (!(score > 0)) return "normal";
+        const side = point.anomalySide || "both";
+        const norm = side === "put" ? point.putPremiumNorm : point.callPremiumNorm;
+        const premium = side === "put" ? point.putPremium : point.callPremium;
+        const normText = norm > 0 ? ` vs norm ${formatPrice(norm)}` : "";
+        return `${side} +${formatNumber(score * 100, 0)}% (${formatPrice(premium)}${normText})`;
+      }
+
+      document.getElementById("selected-info").innerHTML = `
+        <strong>Selected node</strong>
+        <span>Hover or click a visible node to pin its expiration, strike, premium, gamma, OI, volume, and source.</span>
+      `;
+
+      bindMouseRotation();
+      loadBinanceOptionsSnapshot(DEFAULT_UNDERLYING).then((snapshot) => {
+        const visualSnapshot = buildVisualSnapshot(snapshot);
+        state.snapshot = visualSnapshot;
+        state.equilibrium = calculateEquilibriumCurve(visualSnapshot);
+        state.gravity = calculateGravity(visualSnapshot);
+        renderStatus(visualSnapshot, state.equilibrium, state.gravity);
+        drawTerrain(visualSnapshot, state.equilibrium, state.gravity);
+      });
+      window.addEventListener("resize", redraw);
+    </script>
+  </body>
+</html>
