@@ -4,7 +4,7 @@ import { calculateGravity, calculateGravityMotion } from "./gravity/gravity";
 import { generateSyntheticSequence, generateSyntheticSnapshot } from "./core/synthetic";
 import { loadBinanceOptionsSnapshot } from "./data/binanceOptions";
 import { renderStatusPanel, type RefreshStatus } from "./ui/statusPanel";
-import { createOptionsScene, type OptionsSceneOptions, type SceneDetailLevel, type SceneLayerMode, type ViewerScene } from "./visualization/scene";
+import { createOptionsScene, type OptionsSceneOptions, type SceneDetailLevel, type SceneLayerMode, type SceneSelection, type ViewerScene } from "./visualization/scene";
 import { ANOMALY_BANDS, anomalyBandFor, createVisualModel, formatValueSource, type VisualCell, type VisualModel } from "./visualization/visualModel";
 import type { EquilibriumPoint, GravityResult, MarketSnapshot } from "./core/types";
 
@@ -80,6 +80,7 @@ let refreshRequestId = 0;
 let cameraChangeCleanup: (() => void) | undefined;
 let cameraPersistTimer: number | undefined;
 let lastCameraStateJson: string | undefined;
+let selectedNode: SceneSelection | undefined;
 
 const runtimeState: RuntimeState = {
   underlying: DEFAULT_UNDERLYING,
@@ -220,6 +221,7 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
   );
   restoreCameraState(currentScene as CameraCapableScene | undefined);
   startCameraPersistence(currentScene as CameraCapableScene | undefined);
+  bindSceneSelection();
   bindRuntimeControls();
   bindDeclutterControls();
   bindAnomalyList();
@@ -463,6 +465,17 @@ function applyDeclutterControls(): void {
   rerenderCurrentScene(options);
 }
 
+function bindSceneSelection(): void {
+  const scene = currentScene;
+  if (!scene) return;
+
+  scene.onSelectionChange((selection) => {
+    selectedNode = selection;
+  });
+  // Re-pin the previously selected node after a data refresh or scene rebuild, without moving the camera.
+  if (selectedNode) scene.focusPoint(selectedNode.expirationDays, selectedNode.price, { fly: false });
+}
+
 function startCameraPersistence(scene: CameraCapableScene | undefined): void {
   stopCameraPersistence();
   if (!scene) return;
@@ -676,6 +689,7 @@ function rerenderCurrentScene(options = getSceneDeclutterOptions()): void {
   currentScene = createOptionsScene(sceneRoot, currentSnapshot, currentEquilibrium, currentGravity, currentVisualModel, options);
   restoreCameraState(currentScene as CameraCapableScene | undefined);
   startCameraPersistence(currentScene as CameraCapableScene | undefined);
+  bindSceneSelection();
   updateRuntimeControls();
 }
 

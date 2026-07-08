@@ -25,9 +25,15 @@ export interface ViewerCameraState {
   zoom: number;
 }
 
+export interface SceneSelection {
+  expirationDays: number;
+  price: number;
+}
+
 export interface ViewerScene {
   updateDeclutterOptions: (options: OptionsSceneOptions) => void;
-  focusPoint: (expirationDays: number, price: number) => void;
+  focusPoint: (expirationDays: number, price: number, options?: { fly?: boolean }) => void;
+  onSelectionChange: (callback: (selection: SceneSelection | undefined) => void) => () => void;
   getCameraState: () => ViewerCameraState;
   setCameraState: (state: ViewerCameraState) => void;
   resetCamera: () => void;
@@ -141,6 +147,12 @@ export function createOptionsScene(
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let pinnedNode: THREE.Object3D | undefined;
+  const selectionCallbacks = new Set<(selection: SceneSelection | undefined) => void>();
+
+  const notifySelection = (point: OptionPoint | undefined) => {
+    const selection = point ? { expirationDays: point.expirationDays, price: point.price } : undefined;
+    selectionCallbacks.forEach((callback) => callback(selection));
+  };
 
   const updateSelectedPanelFromPointer = (event: PointerEvent, pin = false) => {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -159,6 +171,7 @@ export function createOptionsScene(
     if (pin) {
       pinnedNode = pinnedNode === hit.object ? undefined : hit.object;
       selectedPanel.dataset.pinned = pinnedNode ? "true" : "";
+      notifySelection(pinnedNode ? (pinnedNode.userData.optionPoint as OptionPoint) : undefined);
     }
     renderSelectedPanel(selectedPanel, hit.object.userData.optionPoint as OptionPoint, hit.object.userData.mass as number);
   };
@@ -249,9 +262,9 @@ export function createOptionsScene(
     cameraFlight = undefined;
   });
 
-  const focusPoint = (expirationDays: number, price: number) => {
+  const focusPoint = (expirationDays: number, price: number, options: { fly?: boolean } = {}) => {
     if (disposed) return;
-    const cell = visualModel.cellsByKey.get(cellKey(expirationDays, price));
+    const cell = visualModel.cellsByKey.get(cellKey(expirationDays, price)) ?? findNearestCellWithPoint(visualModel, expirationDays, price);
     if (!cell) return;
 
     const premium = ((cell.callPremium ?? 0) + (cell.putPremium ?? 0)) / 2;
@@ -265,7 +278,10 @@ export function createOptionsScene(
       pinnedNode = findInfoNodeForPoint(dynamicGroups.infoNodes, cell.point) ?? pinnedNode;
       selectedPanel.dataset.pinned = "true";
       renderSelectedPanel(selectedPanel, cell.point, cell.mass ?? calculatePointMass(cell.point));
+      notifySelection(cell.point);
     }
+
+    if (options.fly === false) return;
 
     const direction = camera.position.clone().sub(controls.target);
     const distance = THREE.MathUtils.clamp(direction.length(), 45, 85);
@@ -301,6 +317,13 @@ export function createOptionsScene(
   return {
     updateDeclutterOptions,
     focusPoint,
+    onSelectionChange: (callback) => {
+      if (disposed) return () => undefined;
+      selectionCallbacks.add(callback);
+      return () => {
+        selectionCallbacks.delete(callback);
+      };
+    },
     getCameraState: () => createCameraState(camera, controls),
     setCameraState,
     resetCamera,
@@ -319,6 +342,7 @@ export function createOptionsScene(
       resizeObserver.disconnect();
       controls.removeEventListener("change", notifyCameraChange);
       cameraChangeCallbacks.clear();
+      selectionCallbacks.clear();
       controls.dispose();
       renderer.domElement.removeEventListener("pointermove", handlePointerMove);
       renderer.domElement.removeEventListener("click", handleClick);
@@ -485,6 +509,18 @@ function findInfoNodeForPoint(infoNodes: THREE.Group, point: OptionPoint): THREE
   return infoNodes.children.find((node) => node.userData.optionPoint === point);
 }
 
+// After a data refresh the grid shifts slightly, so a stored selection may no longer hit an exact cell key.
+function findNearestCellWithPoint(model: VisualModel, expirationDays: number, price: number): VisualCell | undefined {
+  const candidates = model.cells
+    .filter((cell) => cell.point && Math.abs(cell.price - price) <= price * 0.01 && Math.abs(cell.expirationDays - expirationDays) <= 2)
+    .sort(
+      (a, b) =>
+        Math.hypot((a.price - price) / Math.max(price, 1), (a.expirationDays - expirationDays) / 30) -
+        Math.hypot((b.price - price) / Math.max(price, 1), (b.expirationDays - expirationDays) / 30)
+    );
+  return candidates[0];
+}
+
 function createLayerProfile(options: OptionsSceneOptions): SceneLayerProfile {
   const layerMode = options.layerMode ?? "premium";
   const detailLevel = options.detailLevel ?? "medium";
@@ -590,6 +626,7 @@ function applySurfaceDimming(surfaces: THREE.Group[], profile: SceneLayerProfile
 }
 
 const ANOMALY_BEACON_LIMIT = 40;
+const ANOMALY_LABEL_LIMIT = 8;
 
 function createAnomalyBeacons(model: VisualModel): THREE.Group {
   const group = new THREE.Group();
@@ -598,26 +635,58 @@ function createAnomalyBeacons(model: VisualModel): THREE.Group {
     .sort((a, b) => (b.anomalyScore ?? 0) - (a.anomalyScore ?? 0))
     .slice(0, ANOMALY_BEACON_LIMIT);
 
-  anomalousCells.forEach((cell) => {
+  anomalousCells.forEach((cell, index) => {
     const band = anomalyBandFor(cell.anomalyScore);
     if (!band) return;
     const score = cell.anomalyScore ?? 0;
     const intensity = THREE.MathUtils.clamp(score / 1.5, 0.2, 1);
-    const surfaceTop = toSceneY(Math.max(cell.callPremium ?? 0, cell.putPremium ?? 0), model);
+    const side = cell.anomalySide === "put" ? "put" : "call";
+    const premium = (side === "put" ? cell.putPremium : cell.callPremium) ?? Math.max(cell.callPremium ?? 0, cell.putPremium ?? 0);
+    const norm = side === "put" ? cell.putPremiumNorm : cell.callPremiumNorm;
+    const x = toSceneX(cell.expirationDays, model);
+    const z = toSceneZ(cell.price, model);
+    const actualY = toSceneY(premium, model);
+    const normY = norm && norm > 0 ? toSceneY(norm, model) : actualY;
+
+    // The visible evidence: a ring at the neighbors' premium level and a bright column spanning the excess.
+    if (actualY - normY > 0.3) {
+      const normRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.6, 1.15, 20),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide })
+      );
+      normRing.rotation.x = -Math.PI / 2;
+      normRing.position.set(x, normY + 0.1, z);
+      normRing.renderOrder = 9;
+      group.add(normRing);
+
+      const gapHeight = actualY - normY;
+      const gapColumn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.5, 0.5, gapHeight, 10),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(band.colorHex).lerp(new THREE.Color(0xffffff), 0.35),
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      gapColumn.position.set(x, normY + gapHeight / 2, z);
+      gapColumn.renderOrder = 9;
+      group.add(gapColumn);
+    }
+
     const height = THREE.MathUtils.lerp(5, 17, intensity);
     const beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.34, 0.5, height, 10),
+      new THREE.CylinderGeometry(0.3, 0.42, height, 10),
       new THREE.MeshBasicMaterial({
         color: band.colorHex,
         transparent: true,
-        opacity: THREE.MathUtils.lerp(0.55, 0.9, intensity),
+        opacity: THREE.MathUtils.lerp(0.45, 0.8, intensity),
         blending: THREE.AdditiveBlending,
         depthWrite: false
       })
     );
-    const x = toSceneX(cell.expirationDays, model);
-    const z = toSceneZ(cell.price, model);
-    beacon.position.set(x, surfaceTop + 0.6 + height / 2, z);
+    beacon.position.set(x, actualY + 0.4 + height / 2, z);
     beacon.renderOrder = 9;
     group.add(beacon);
 
@@ -631,9 +700,21 @@ function createAnomalyBeacons(model: VisualModel): THREE.Group {
         depthWrite: false
       })
     );
-    cap.position.set(x, surfaceTop + 0.6 + height, z);
+    cap.position.set(x, actualY + 0.4 + height, z);
     cap.renderOrder = 9;
     group.add(cap);
+
+    if (index < ANOMALY_LABEL_LIMIT) {
+      const sideLabel = cell.anomalySide === "both" ? "c+p" : side;
+      group.add(
+        createTextLabel(
+          `${sideLabel} +${formatNumber(score * 100, 0)}%`,
+          new THREE.Vector3(x, actualY + 0.4 + height + 2.6, z),
+          band.colorHex,
+          { opacity: 0.92, scale: 0.72 }
+        )
+      );
+    }
   });
 
   return group;
