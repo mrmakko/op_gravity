@@ -18,6 +18,8 @@ const appRoot = app;
 const SUPPORTED_UNDERLYINGS = ["BTCUSDT", "ETHUSDT"] as const;
 const DEFAULT_UNDERLYING = "BTCUSDT";
 const DEFAULT_REFRESH_INTERVAL_MS = 60_000;
+const CAMERA_STORAGE_KEY = "options-gravity.camera-state";
+const CAMERA_PERSIST_INTERVAL_MS = 250;
 const LAYER_FOCUS_MODES = ["all", "premium", "mass", "spread", "bsDeviation", "anomaly"] as const;
 const DETAIL_DENSITIES = ["low", "medium", "high"] as const;
 const SURFACE_DETAIL_LEVELS = ["low", "medium", "high"] as const;
@@ -32,11 +34,30 @@ interface DeclutterState {
   surfaceDetail: SurfaceDetail;
 }
 
-interface DeclutterCapableScene extends ViewerScene {
+interface DeclutterSceneUpdaters {
   updateDeclutterOptions?: (options: OptionsSceneOptions) => void;
   setDeclutterOptions?: (options: OptionsSceneOptions) => void;
-  updateOptions?: (options: { declutter: OptionsSceneOptions }) => void;
+  updateOptions?: (options: OptionsSceneOptions & { declutter: OptionsSceneOptions }) => void;
 }
+
+type DeclutterCapableScene = ViewerScene & DeclutterSceneUpdaters;
+type JsonPrimitive = string | number | boolean | null;
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+interface CameraSceneApi {
+  getCameraState?: () => unknown;
+  captureCameraState?: () => unknown;
+  readCameraState?: () => unknown;
+  setCameraState?: (state: unknown) => void;
+  restoreCameraState?: (state: unknown) => void;
+  applyCameraState?: (state: unknown) => void;
+  resetCamera?: () => void;
+  resetCameraState?: () => void;
+  onCameraChange?: (callback: (state?: unknown) => void) => void | (() => void);
+  addCameraChangeListener?: (callback: (state?: unknown) => void) => void | (() => void);
+}
+
+type CameraCapableScene = ViewerScene & CameraSceneApi;
 
 interface RuntimeState {
   underlying: string;
@@ -55,6 +76,9 @@ let currentEquilibrium: EquilibriumPoint[] = [];
 let currentVisualModel: VisualModel | undefined;
 let refreshTimer: number | undefined;
 let refreshRequestId = 0;
+let cameraChangeCleanup: (() => void) | undefined;
+let cameraPersistTimer: number | undefined;
+let lastCameraStateJson: string | undefined;
 
 const runtimeState: RuntimeState = {
   underlying: DEFAULT_UNDERLYING,
@@ -80,9 +104,14 @@ loadingSnapshot.requestedUnderlying = runtimeState.underlying;
 renderApp(loadingSnapshot, "loading");
 void refreshNow();
 
-window.addEventListener("beforeunload", clearRefreshTimer);
+window.addEventListener("beforeunload", () => {
+  persistCurrentCameraState();
+  clearRefreshTimer();
+});
 
 function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallback" = "loading"): void {
+  persistCurrentCameraState();
+  stopCameraPersistence();
   currentScene?.dispose();
   currentScene = undefined;
 
@@ -125,6 +154,7 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
             </select>
           </label>
           <button id="manual-refresh" type="button">${runtimeState.isRefreshing ? "Refreshing..." : "Refresh"}</button>
+          <button id="reset-camera" class="camera-reset" type="button">Reset camera</button>
         </form>
         <form class="declutter-controls" aria-label="Declutter controls">
           <label>
@@ -185,6 +215,8 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
     visualModel,
     getSceneDeclutterOptions()
   );
+  restoreCameraState(currentScene as CameraCapableScene | undefined);
+  startCameraPersistence(currentScene as CameraCapableScene | undefined);
   bindRuntimeControls();
   bindDeclutterControls();
   updateRuntimeControls();
@@ -194,6 +226,7 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
 
 async function refreshNow(): Promise<void> {
   if (runtimeState.isRefreshing) return;
+  persistCurrentCameraState();
 
   const requestId = refreshRequestId + 1;
   refreshRequestId = requestId;
@@ -226,6 +259,7 @@ function bindRuntimeControls(): void {
   const underlyingInput = appRoot.querySelector<HTMLInputElement>("#underlying-input");
   const intervalSelect = appRoot.querySelector<HTMLSelectElement>("#refresh-interval");
   const refreshButton = appRoot.querySelector<HTMLButtonElement>("#manual-refresh");
+  const resetCameraButton = appRoot.querySelector<HTMLButtonElement>("#reset-camera");
 
   underlyingSelect?.addEventListener("change", () => {
     setUnderlying(underlyingSelect.value);
@@ -245,7 +279,12 @@ function bindRuntimeControls(): void {
   });
 
   refreshButton?.addEventListener("click", () => {
+    persistCurrentCameraState();
     void refreshNow();
+  });
+
+  resetCameraButton?.addEventListener("click", () => {
+    resetCameraState();
   });
 }
 
@@ -280,6 +319,7 @@ function setUnderlying(value: string): void {
     return;
   }
 
+  persistCurrentCameraState();
   runtimeState.underlying = nextUnderlying;
   if (!SUPPORTED_UNDERLYINGS.includes(nextUnderlying as (typeof SUPPORTED_UNDERLYINGS)[number])) {
     runtimeState.autoRefresh = false;
@@ -318,6 +358,7 @@ function updateRuntimeControls(): void {
   const underlyingInput = appRoot.querySelector<HTMLInputElement>("#underlying-input");
   const intervalSelect = appRoot.querySelector<HTMLSelectElement>("#refresh-interval");
   const refreshButton = appRoot.querySelector<HTMLButtonElement>("#manual-refresh");
+  const resetCameraButton = appRoot.querySelector<HTMLButtonElement>("#reset-camera");
 
   if (underlyingSelect) underlyingSelect.value = SUPPORTED_UNDERLYINGS.includes(runtimeState.underlying as (typeof SUPPORTED_UNDERLYINGS)[number]) ? runtimeState.underlying : "";
   if (underlyingInput) underlyingInput.value = runtimeState.underlying;
@@ -325,6 +366,9 @@ function updateRuntimeControls(): void {
   if (refreshButton) {
     refreshButton.disabled = runtimeState.isRefreshing;
     refreshButton.textContent = runtimeState.isRefreshing ? "Refreshing..." : "Refresh";
+  }
+  if (resetCameraButton) {
+    resetCameraButton.disabled = !canResetCamera(currentScene);
   }
 }
 
@@ -338,24 +382,197 @@ function updateDeclutterControls(): void {
   if (surfaceDetailSelect) surfaceDetailSelect.value = declutterState.surfaceDetail;
 }
 
-function applyDeclutterControls(): void {
+function applyLiveDeclutterOptions(options: OptionsSceneOptions): boolean {
   const scene = currentScene as DeclutterCapableScene | undefined;
-  const options = getSceneDeclutterOptions();
+  if (!scene) return false;
 
   if (scene?.updateDeclutterOptions) {
     scene.updateDeclutterOptions(options);
-    return;
+    return true;
   }
 
   if (scene?.setDeclutterOptions) {
     scene.setDeclutterOptions(options);
-    return;
+    return true;
   }
 
-  scene?.updateOptions?.({ declutter: options });
-  if (scene?.updateOptions) return;
+  if (scene?.updateOptions) {
+    scene.updateOptions({ ...options, declutter: options });
+    return true;
+  }
+
+  return false;
+}
+
+function applyDeclutterControls(): void {
+  const options = getSceneDeclutterOptions();
+  persistCurrentCameraState();
+
+  if (applyLiveDeclutterOptions(options)) return;
 
   rerenderCurrentScene(options);
+}
+
+function startCameraPersistence(scene: CameraCapableScene | undefined): void {
+  stopCameraPersistence();
+  if (!scene) return;
+
+  const changeHandler = (state?: unknown) => {
+    saveCameraState(state === undefined ? readSceneCameraState(scene) : toJsonValue(state));
+  };
+  const unsubscribe =
+    scene?.onCameraChange?.(changeHandler) ??
+    scene?.addCameraChangeListener?.(changeHandler);
+  if (typeof unsubscribe === "function") cameraChangeCleanup = unsubscribe;
+
+  if (hasCameraReader(scene)) {
+    persistCurrentCameraState(scene);
+    cameraPersistTimer = window.setInterval(() => {
+      persistCurrentCameraState(scene);
+    }, CAMERA_PERSIST_INTERVAL_MS);
+  }
+
+  updateRuntimeControls();
+}
+
+function stopCameraPersistence(): void {
+  cameraChangeCleanup?.();
+  cameraChangeCleanup = undefined;
+  if (cameraPersistTimer !== undefined) {
+    window.clearInterval(cameraPersistTimer);
+    cameraPersistTimer = undefined;
+  }
+}
+
+function persistCurrentCameraState(scene = currentScene as CameraCapableScene | undefined): void {
+  saveCameraState(readSceneCameraState(scene));
+}
+
+function restoreCameraState(scene = currentScene as CameraCapableScene | undefined): void {
+  const savedState = loadCameraState();
+  if (savedState === undefined) return;
+  applyCameraState(scene, savedState);
+}
+
+function resetCameraState(): void {
+  clearStoredCameraState();
+  const scene = currentScene as CameraCapableScene | undefined;
+  if (!scene) return;
+
+  if (typeof scene.resetCamera === "function") {
+    scene.resetCamera();
+  } else if (typeof scene.resetCameraState === "function") {
+    scene.resetCameraState();
+  }
+
+  persistCurrentCameraState(scene);
+}
+
+function readSceneCameraState(scene = currentScene as CameraCapableScene | undefined): JsonValue | undefined {
+  try {
+    const state = scene?.getCameraState?.() ?? scene?.captureCameraState?.() ?? scene?.readCameraState?.();
+    return toJsonValue(state);
+  } catch {
+    return undefined;
+  }
+}
+
+function applyCameraState(scene: CameraCapableScene | undefined, state: JsonValue): void {
+  try {
+    if (scene?.setCameraState) {
+      scene.setCameraState(state);
+    } else if (scene?.restoreCameraState) {
+      scene.restoreCameraState(state);
+    } else {
+      scene?.applyCameraState?.(state);
+    }
+  } catch {
+    // Scene camera APIs are optional and may lag behind the shell wiring.
+  }
+}
+
+function canResetCamera(scene: ViewerScene | undefined): boolean {
+  const cameraScene = scene as CameraCapableScene | undefined;
+  if (!cameraScene) return false;
+  return typeof cameraScene.resetCamera === "function" || typeof cameraScene.resetCameraState === "function";
+}
+
+function hasCameraReader(scene: CameraCapableScene): boolean {
+  return (
+    typeof scene.getCameraState === "function" ||
+    typeof scene.captureCameraState === "function" ||
+    typeof scene.readCameraState === "function"
+  );
+}
+
+function saveCameraState(state: JsonValue | undefined): void {
+  if (state === undefined) return;
+  const json = JSON.stringify(state);
+  if (json === lastCameraStateJson) return;
+  lastCameraStateJson = json;
+
+  try {
+    window.localStorage.setItem(CAMERA_STORAGE_KEY, json);
+  } catch {
+    // Runtime memory still preserves camera state during this tab session.
+  }
+}
+
+function loadCameraState(): JsonValue | undefined {
+  if (lastCameraStateJson) return parseCameraState(lastCameraStateJson);
+
+  try {
+    const value = window.localStorage.getItem(CAMERA_STORAGE_KEY);
+    if (!value) return undefined;
+    lastCameraStateJson = value;
+    return parseCameraState(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function clearStoredCameraState(): void {
+  lastCameraStateJson = undefined;
+  try {
+    window.localStorage.removeItem(CAMERA_STORAGE_KEY);
+  } catch {
+    // localStorage can be unavailable in private or restricted contexts.
+  }
+}
+
+function parseCameraState(value: string): JsonValue | undefined {
+  try {
+    return toJsonValue(JSON.parse(value));
+  } catch {
+    return undefined;
+  }
+}
+
+function toJsonValue(value: unknown): JsonValue | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    const items = value.map((item) => toJsonValue(item));
+    return items.every((item): item is JsonValue => item !== undefined) ? items : undefined;
+  }
+
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    const result: { [key: string]: JsonValue } = {};
+    for (const [key, entryValue] of entries) {
+      const parsedValue = toJsonValue(entryValue);
+      if (parsedValue !== undefined) result[key] = parsedValue;
+    }
+    return result;
+  }
+
+  return undefined;
 }
 
 function getRefreshStatus(): RefreshStatus {
@@ -403,8 +620,13 @@ function rerenderCurrentScene(options = getSceneDeclutterOptions()): void {
   const sceneRoot = appRoot.querySelector<HTMLDivElement>("#scene-root");
   if (!sceneRoot) return;
 
+  persistCurrentCameraState();
+  stopCameraPersistence();
   currentScene?.dispose();
   currentScene = createOptionsScene(sceneRoot, currentSnapshot, currentEquilibrium, currentGravity, currentVisualModel, options);
+  restoreCameraState(currentScene as CameraCapableScene | undefined);
+  startCameraPersistence(currentScene as CameraCapableScene | undefined);
+  updateRuntimeControls();
 }
 
 function getSceneLayerMode(value: LayerFocusMode): SceneLayerMode {

@@ -89,6 +89,11 @@ select {
   cursor: pointer;
 }
 
+.runtime-controls .camera-reset {
+  min-width: 0;
+  padding-inline: 10px;
+}
+
 .runtime-controls button:disabled {
   cursor: wait;
   opacity: 0.7;

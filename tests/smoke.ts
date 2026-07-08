@@ -33,6 +33,14 @@ function hasExportedContract(source: string, names: string[]): boolean {
   return names.some((name) => new RegExp(`export\\s+(?:type|interface|function|class|const)\\s+${name}\\b`).test(source));
 }
 
+function interfaceBody(source: string, name: string): string {
+  return new RegExp(`export\\s+interface\\s+${name}\\s*{([\\s\\S]*?)\\n}`).exec(source)?.[1] ?? "";
+}
+
+function sourceIncludesAny(source: string, patterns: RegExp[]): boolean {
+  return patterns.some((pattern) => pattern.test(source));
+}
+
 const snapshot = generateSyntheticSnapshot({
   underlying: 100,
   expirations: [7, 14],
@@ -295,7 +303,6 @@ const offlineChecks = [
   "Put premium",
   "Equilibrium valley",
   "Node info",
-  "node-tooltip",
   "bindMouseRotation",
   "rotationYaw",
   "pointerdown",
@@ -408,6 +415,17 @@ assert.ok(sceneSource.includes("blackScholesDeviationSide"), "scene should rende
 assert.ok(sceneSource.includes("Spread / Black-Scholes deviation"), "scene should label the spread and Black-Scholes deviation layer");
 assert.ok(sceneSource.includes("createPremiumAnomalyHeatmap"), "scene should keep the premium anomaly layer alongside spread and Black-Scholes deviation");
 const sceneDeclutterSource = `${mainSource}\n${sceneSource}`;
+const viewerSceneInterface = interfaceBody(sceneSource, "ViewerScene");
+const sceneUpdaterNames = ["updateDeclutterOptions", "setDeclutterOptions", "updateOptions"];
+const sceneUpdaterPattern = /(?:updateDeclutterOptions|setDeclutterOptions|updateOptions)\??\s*[:=]/;
+const sceneUpdaterImplementationPattern = /(?:const\s+(?:updateDeclutterOptions|setDeclutterOptions|updateOptions)\s*=|return\s*{[\s\S]*?(?:updateDeclutterOptions|setDeclutterOptions|updateOptions)\s*:)/;
+const sceneUpdaterCallPattern = /scene\??\.(?:updateDeclutterOptions|setDeclutterOptions|updateOptions)\??\(/g;
+const cameraStateApiNames = ["getCameraState", "captureCameraState", "readCameraState"];
+const cameraRestoreApiNames = ["setCameraState", "restoreCameraState", "applyCameraState"];
+const cameraResetApiNames = ["resetCamera", "resetCameraState"];
+const cameraChangeApiNames = ["onCameraChange", "addCameraChangeListener"];
+const cameraCapturePattern = /(?:currentScene|scene|cameraScene)\??\.(?:getCameraState|captureCameraState|readCameraState)\??\(/g;
+const cameraRestorePattern = /(?:currentScene|scene|cameraScene)\??\.(?:setCameraState|restoreCameraState|applyCameraState)\??\(/g;
 assert.ok(
   /Layer Focus|layerFocus|layer-focus|Density Budget|densityBudget|density-budget|SceneOptions|ViewerSceneOptions/.test(sceneDeclutterSource),
   "scene should expose Layer Focus / Density Budget controls or scene options"
@@ -415,6 +433,94 @@ assert.ok(
 assert.ok(/layerMode/.test(sceneDeclutterSource), "scene declutter contract should include a layerMode string");
 assert.ok(/detail/.test(sceneDeclutterSource), "scene declutter contract should include a detail string");
 assert.ok(/maxInfoNodes/.test(sceneDeclutterSource), "scene declutter contract should cap default info-node density with maxInfoNodes");
+assert.ok(
+  sceneUpdaterNames.some((name) => new RegExp(`${name}\\??\\s*:`).test(viewerSceneInterface)),
+  "ViewerScene should expose updateDeclutterOptions or an equivalent mode-switch updater"
+);
+assert.ok(sceneUpdaterImplementationPattern.test(sceneSource), "createOptionsScene should implement a mode-switch updater on the ViewerScene handle");
+const updaterCallIndexes = [...mainSource.matchAll(sceneUpdaterCallPattern)].map((match) => match.index ?? -1).filter((index) => index >= 0);
+const firstUpdaterCall = updaterCallIndexes.length ? Math.min(...updaterCallIndexes) : -1;
+const recreateFallbackCall = mainSource.indexOf("rerenderCurrentScene(");
+assert.ok(firstUpdaterCall >= 0, "main should call a scene updater for Layer Focus / Density Budget changes");
+assert.ok(recreateFallbackCall >= 0, "main should keep a recreate fallback for scenes without a mode-switch updater");
+assert.ok(
+  firstUpdaterCall < recreateFallbackCall,
+  "main should use the scene updater before falling back to scene recreation"
+);
+const updaterImplementationStart = sceneSource.search(sceneUpdaterImplementationPattern);
+const updaterImplementationSource = updaterImplementationStart >= 0 ? sceneSource.slice(updaterImplementationStart, updaterImplementationStart + 2400) : "";
+assert.ok(
+  !/new\s+THREE\.WebGLRenderer|new\s+OrbitControls|new\s+THREE\.PerspectiveCamera|createOptionsScene\(/.test(updaterImplementationSource),
+  "scene mode-switch updater should preserve camera/controls/renderer instead of recreating the scene"
+);
+assert.ok(
+  /camera/.test(sceneSource) && /controls/.test(sceneSource) && /renderer/.test(sceneSource),
+  "scene should keep camera, controls, and renderer as stable scene resources"
+);
+assert.ok(
+  /transition|fade|smooth/i.test(sceneSource) || /opacity[\s\S]{0,120}THREE\.MathUtils\.lerp|THREE\.MathUtils\.lerp[\s\S]{0,120}opacity/.test(sceneSource),
+  "scene layer switching should include smooth opacity/fade/transition behavior or wording"
+);
+assert.ok(
+  cameraStateApiNames.some((name) => new RegExp(`${name}\\??\\s*:`).test(viewerSceneInterface)),
+  "ViewerScene should expose getCameraState or an equivalent camera capture API"
+);
+assert.ok(
+  cameraRestoreApiNames.some((name) => new RegExp(`${name}\\??\\s*:`).test(viewerSceneInterface)),
+  "ViewerScene should expose setCameraState or an equivalent camera restore API"
+);
+assert.ok(
+  cameraResetApiNames.some((name) => new RegExp(`${name}\\??\\s*:`).test(viewerSceneInterface)),
+  "ViewerScene should expose resetCamera or an equivalent explicit reset API"
+);
+assert.ok(
+  cameraChangeApiNames.some((name) => new RegExp(`${name}\\??\\s*:`).test(viewerSceneInterface)),
+  "ViewerScene should expose a camera-change subscription API for persistence"
+);
+assert.ok(/ViewerCameraState/.test(sceneSource), "scene should export a serializable camera-state contract");
+assert.ok(/position/.test(viewerSceneInterface + sceneSource) && /target/.test(viewerSceneInterface + sceneSource), "camera state should preserve camera position and controls target");
+assert.ok(/zoom/.test(viewerSceneInterface + sceneSource), "camera state should preserve zoom");
+assert.ok(/createCameraState|vectorToCameraVector/.test(sceneSource), "scene should create camera-state snapshots from camera and controls");
+assert.ok(/applyCameraState/.test(sceneSource), "scene should apply restored camera state back to camera and controls");
+assert.ok(/defaultCameraState/.test(sceneSource), "scene should keep an initial default camera state for explicit reset");
+assert.ok(/controls\.addEventListener\(\s*["']change["']/.test(sceneSource), "scene should notify camera persistence from OrbitControls changes");
+assert.ok(
+  /cameraChangeCallbacks|camera change|onCameraChange|addCameraChangeListener/i.test(sceneSource),
+  "scene should keep camera-change callbacks separate from layer switching"
+);
+assert.ok(/CAMERA_STORAGE_KEY|camera[-.]state|cameraState/i.test(mainSource), "main should define a stable camera persistence key or runtime state");
+assert.ok(/localStorage\.getItem\(/.test(mainSource), "main should read persisted camera state from localStorage on startup or scene creation");
+assert.ok(/localStorage\.setItem\(/.test(mainSource), "main should write camera state to localStorage when the camera changes");
+assert.ok(/JSON\.parse\(/.test(mainSource), "main should parse stored camera state as structured data");
+assert.ok(/JSON\.stringify\(/.test(mainSource), "main should store camera state as structured data");
+assert.ok(
+  /(?:onCameraChange|addCameraChangeListener)/.test(mainSource) && /startCameraPersistence|changeHandler|cameraChangeCleanup/.test(mainSource),
+  "main should subscribe to live camera changes for persistence"
+);
+assert.ok(
+  cameraCapturePattern.test(mainSource) || /readSceneCameraState|persistCurrentCameraState/.test(mainSource),
+  "main should capture camera state before refresh or underlying scene replacement"
+);
+assert.ok(
+  cameraRestorePattern.test(mainSource) || /restoreCameraState\(currentScene\)|applyCameraState\(scene/.test(mainSource),
+  "main should restore camera state after refresh or underlying scene replacement"
+);
+assert.ok(
+  sourceIncludesAny(mainSource, [/id=["']reset-camera["']/, /#reset-camera/, />\s*Reset camera\s*</i, /Reset camera/]),
+  "main should render a Reset camera button"
+);
+assert.ok(
+  sourceIncludesAny(mainSource, [/resetCameraButton/, /querySelector<[^>]+>\(["']#reset-camera["']\)/, /getElementById\(["']reset-camera["']\)/]),
+  "main should bind the Reset camera button"
+);
+assert.ok(
+  sourceIncludesAny(mainSource, [/\.(?:resetCamera|resetCameraState)\??\(/]),
+  "main should call the scene camera reset API only from the explicit reset control"
+);
+assert.ok(
+  /localStorage\.removeItem\([^)]*CAMERA_STORAGE_KEY|lastCameraStateJson\s*=\s*undefined|clearPersistedCamera|resetPersistedCamera/i.test(mainSource),
+  "reset camera should clear or replace the persisted camera state"
+);
 assert.ok(
   /mode|layerMode|detail|enabled|visible/.test(sceneSource.slice(Math.max(0, sceneSource.indexOf("createMassHeatLayer") - 500), sceneSource.indexOf("createInfoNodes"))),
   "scene should gate heavy visualization layers through focus/detail options instead of always enabling every heavy layer"
@@ -428,7 +534,21 @@ assert.ok(sceneSource.includes("resizeObserver.disconnect()"), "scene dispose sh
 assert.ok(sceneSource.includes("controls.dispose()"), "scene dispose should release OrbitControls resources");
 assert.ok(sceneSource.includes('removeEventListener("pointermove"'), "scene dispose should remove pointermove listeners");
 assert.ok(sceneSource.includes('removeEventListener("click"'), "scene dispose should remove click listeners");
-assert.ok(sceneSource.includes("tooltip.remove()"), "scene dispose should remove tooltip DOM");
+assert.ok(sceneSource.includes('removeEventListener("pointerleave"'), "scene dispose should remove pointerleave listeners");
+assert.ok(!sceneSource.includes("node-tooltip"), "scene should not create cursor tooltip DOM");
+assert.ok(!sceneSource.includes("createTooltip"), "scene should not require cursor tooltip creation");
+assert.ok(!sceneSource.includes("showTooltip"), "scene should not require cursor tooltip rendering");
+assert.ok(!sceneSource.includes("tooltip.remove()"), "scene dispose should not remove absent tooltip DOM");
+assert.ok(sceneSource.includes("createSelectedPanel(container)"), "scene should create the selected-node panel");
+assert.ok(sceneSource.includes("renderSelectedPanel(selectedPanel"), "scene hover/click handling should update the selected-node panel");
+assert.ok(
+  /handlePointerMove[\s\S]{0,180}updateSelectedPanelFromPointer/.test(sceneSource),
+  "scene hover handling should drive the selected-node panel"
+);
+assert.ok(
+  /handlePointerLeave[\s\S]{0,160}defaultSelectedPanel\(\)/.test(sceneSource),
+  "scene pointer leave without a pinned node should restore the default selected-node panel"
+);
 assert.ok(sceneSource.includes("selectedPanel.remove()"), "scene dispose should remove selected-node DOM");
 assert.ok(sceneSource.includes("disposeObject3DResources(scene)"), "scene dispose should release object geometry/material/texture resources");
 assert.ok(sceneSource.includes("renderer.renderLists.dispose()"), "scene dispose should release renderer render-list caches");

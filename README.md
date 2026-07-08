@@ -16,6 +16,8 @@ Live Binance option chains are sparse and irregular: many strikes or expirations
 - Normalized/resampled visual terrain for live data, with clipped strikes, next-month expirations, positive-premium interpolation, absent missing cells, compressed premium height, readable axes, and an underlying marker.
 - Stage 2 visualization layers from the product roadmap: mass/gamma heat on the price-time floor, premium anomaly heatmap for premiums above local norm, gamma ridge migration line, equilibrium trajectory, and center-of-mass marker.
 - Three.js viewer with call and put premium surfaces, wire/grid edges, smaller hover/click node markers, OrbitControls mouse rotation/zoom, and node info for symbol, call/put symbols, expiration, strike, premiums, gamma, OI, volume, mass, source, and live/interpolated/derived value status.
+- Layer switches preserve the current camera and controls state and should transition smoothly instead of rebuilding the viewer.
+- Camera position persists across mode switches, refreshes, coin changes, and page reloads; it resets only through the Reset camera button.
 - Static offline fallback at `public/offline.html` with a dependency-free clipped/interpolated pseudo-3D canvas projection, public Binance attempt, synthetic fallback, mouse drag rotation, smaller hover/click node info, mass/gamma heat, axis markers, underlying marker, and selected-node panels.
 - Small smoke test for equilibrium, gravity, mock Binance parsing, visual normalization, missing-cell behavior, fallback behavior, and offline fallback checks.
 

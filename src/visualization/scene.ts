@@ -13,7 +13,24 @@ const SURFACE_OFFSET_Z = 2.2;
 export type SceneLayerMode = "premium" | "mass" | "spread" | "deviation" | "anomaly" | "all";
 export type SceneDetailLevel = "low" | "medium" | "high";
 
+export interface ViewerCameraVector {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface ViewerCameraState {
+  position: ViewerCameraVector;
+  target: ViewerCameraVector;
+  zoom: number;
+}
+
 export interface ViewerScene {
+  updateDeclutterOptions: (options: OptionsSceneOptions) => void;
+  getCameraState: () => ViewerCameraState;
+  setCameraState: (state: ViewerCameraState) => void;
+  resetCamera: () => void;
+  onCameraChange: (callback: (state: ViewerCameraState) => void) => () => void;
   dispose: () => void;
 }
 
@@ -42,6 +59,18 @@ interface SceneLayerProfile {
   deviationOpacityScale: number;
 }
 
+interface DynamicLayerGroups {
+  overlayGroup: THREE.Group;
+  gammaGroup: THREE.Group;
+  infoNodes: THREE.Group;
+}
+
+interface FadingLayerGroup {
+  group: THREE.Group;
+  targetOpacity: number;
+  removeWhenHidden: boolean;
+}
+
 export function createOptionsScene(
   container: HTMLElement,
   snapshot: MarketSnapshot,
@@ -51,7 +80,8 @@ export function createOptionsScene(
   options: OptionsSceneOptions = {}
 ): ViewerScene {
   const visualModel = preparedVisualModel ?? createVisualModel(snapshot);
-  const layerProfile = createLayerProfile(options);
+  let declutterOptions = { ...options };
+  let layerProfile = createLayerProfile(declutterOptions);
   const visualSnapshot = visualModel.snapshot;
   const displayedEquilibrium = calculateEquilibriumCurve(visualSnapshot);
   const displayedGravity = calculateGravity(visualSnapshot);
@@ -70,6 +100,8 @@ export function createOptionsScene(
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.target.set(0, SCENE_HEIGHT * 0.32, 0);
+  const defaultCameraState = createCameraState(camera, controls);
+  const cameraChangeCallbacks = new Set<(state: ViewerCameraState) => void>();
 
   scene.add(new THREE.HemisphereLight(0xcfefff, 0x16202b, 1.9));
   const keyLight = new THREE.DirectionalLight(0xffffff, 2.3);
@@ -79,34 +111,40 @@ export function createOptionsScene(
   scene.add(createGrid());
   scene.add(createAxisGuides(visualModel));
   scene.add(createUnderlyingMarker(visualModel));
-  // Heavy overlays are gated by layerMode/detail so the baseline terrain stays readable.
-  if (layerProfile.showMassHeat) scene.add(createMassHeatLayer(visualModel, layerProfile));
-  if (layerProfile.showAnomalyHeat) scene.add(createPremiumAnomalyHeatmap(visualModel, layerProfile));
-  if (layerProfile.showSpread || layerProfile.showDeviation) scene.add(createSpreadDeviationLayer(visualModel, layerProfile));
+  const overlaySlot = new THREE.Group();
+  const gammaSlot = new THREE.Group();
+  const infoSlot = new THREE.Group();
+  const fadingGroups: FadingLayerGroup[] = [];
+  scene.add(overlaySlot);
   scene.add(createPremiumSurface(visualModel, "callPremium", 0x2bc9ff, -SURFACE_OFFSET_Z));
   scene.add(createPremiumSurface(visualModel, "putPremium", 0xff7a66, SURFACE_OFFSET_Z));
   scene.add(createEquilibriumLine(visualModel, displayedEquilibrium.length ? displayedEquilibrium : equilibrium));
-  if (layerProfile.showGammaRidge) scene.add(createGammaRidge(visualModel, layerProfile));
+  scene.add(gammaSlot);
   scene.add(createCenterOfMassMarker(visualModel, displayedGravity.totalMass > 0 ? displayedGravity : gravity));
-  const infoNodes = createInfoNodes(visualModel, layerProfile);
-  scene.add(infoNodes);
+  scene.add(infoSlot);
 
-  const tooltip = createTooltip(container);
+  let dynamicGroups = createDynamicLayerGroups(visualModel, layerProfile);
+  overlaySlot.add(dynamicGroups.overlayGroup);
+  gammaSlot.add(dynamicGroups.gammaGroup);
+  infoSlot.add(dynamicGroups.infoNodes);
+  prepareGroupForFade(dynamicGroups.overlayGroup, 1);
+  prepareGroupForFade(dynamicGroups.gammaGroup, 1);
+  prepareGroupForFade(dynamicGroups.infoNodes, 1);
+
   const selectedPanel = createSelectedPanel(container);
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   let pinnedNode: THREE.Object3D | undefined;
 
-  const updateTooltipFromPointer = (event: PointerEvent, pin = false) => {
+  const updateSelectedPanelFromPointer = (event: PointerEvent, pin = false) => {
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
-    const [hit] = raycaster.intersectObjects(infoNodes.children, false);
+    const [hit] = raycaster.intersectObjects(dynamicGroups.infoNodes.children, false);
 
     if (!hit) {
       if (!pinnedNode) {
-        hideTooltip(tooltip);
         if (!selectedPanel.dataset.pinned) selectedPanel.innerHTML = defaultSelectedPanel();
       }
       return;
@@ -116,26 +154,21 @@ export function createOptionsScene(
       pinnedNode = pinnedNode === hit.object ? undefined : hit.object;
       selectedPanel.dataset.pinned = pinnedNode ? "true" : "";
     }
-    showTooltip(tooltip, hit.object.userData.optionPoint as OptionPoint, hit.object.userData.mass as number, {
-      x: event.clientX - rect.left,
-      y: event.clientY - rect.top
-    });
     renderSelectedPanel(selectedPanel, hit.object.userData.optionPoint as OptionPoint, hit.object.userData.mass as number);
   };
 
   const handlePointerMove = (event: PointerEvent) => {
-    if (!pinnedNode) updateTooltipFromPointer(event);
+    if (!pinnedNode) updateSelectedPanelFromPointer(event);
   };
 
   const handleClick = (event: PointerEvent) => {
-    updateTooltipFromPointer(event, true);
-    if (!pinnedNode) hideTooltip(tooltip);
+    updateSelectedPanelFromPointer(event, true);
   };
 
   renderer.domElement.addEventListener("pointermove", handlePointerMove);
   renderer.domElement.addEventListener("click", handleClick);
   const handlePointerLeave = () => {
-    if (!pinnedNode) hideTooltip(tooltip);
+    if (!pinnedNode) selectedPanel.innerHTML = defaultSelectedPanel();
   };
 
   renderer.domElement.addEventListener("pointerleave", handlePointerLeave);
@@ -149,27 +182,91 @@ export function createOptionsScene(
   });
   resizeObserver.observe(container);
 
+  let disposed = false;
+  const notifyCameraChange = () => {
+    if (disposed || cameraChangeCallbacks.size === 0) return;
+    const state = createCameraState(camera, controls);
+    cameraChangeCallbacks.forEach((callback) => callback(state));
+  };
+
+  controls.addEventListener("change", notifyCameraChange);
+
+  const setCameraState = (state: ViewerCameraState) => {
+    if (disposed) return;
+    applyCameraState(camera, controls, state);
+    controls.update();
+    notifyCameraChange();
+  };
+
+  const resetCamera = () => {
+    setCameraState(defaultCameraState);
+  };
+
+  const updateDeclutterOptions = (incomingOptions: OptionsSceneOptions) => {
+    if (disposed) return;
+
+    const nextOptions = { ...declutterOptions, ...incomingOptions };
+    const nextProfile = createLayerProfile(nextOptions);
+    if (!didLayerProfileChange(layerProfile, nextProfile)) {
+      declutterOptions = nextOptions;
+      return;
+    }
+
+    const pinnedPoint = pinnedNode?.userData.optionPoint as OptionPoint | undefined;
+    const previousGroups = dynamicGroups;
+    const nextGroups = createDynamicLayerGroups(visualModel, nextProfile);
+
+    declutterOptions = nextOptions;
+    layerProfile = nextProfile;
+    dynamicGroups = nextGroups;
+    pinnedNode = pinnedPoint ? findInfoNodeForPoint(nextGroups.infoNodes, pinnedPoint) : undefined;
+    selectedPanel.dataset.pinned = pinnedNode ? "true" : "";
+
+    overlaySlot.add(nextGroups.overlayGroup);
+    gammaSlot.add(nextGroups.gammaGroup);
+    infoSlot.add(nextGroups.infoNodes);
+
+    fadeInGroup(nextGroups.overlayGroup, fadingGroups);
+    fadeInGroup(nextGroups.gammaGroup, fadingGroups);
+    fadeInGroup(nextGroups.infoNodes, fadingGroups);
+    fadeOutGroup(previousGroups.overlayGroup, fadingGroups);
+    fadeOutGroup(previousGroups.gammaGroup, fadingGroups);
+    fadeOutGroup(previousGroups.infoNodes, fadingGroups);
+  };
+
   let frameId = 0;
   const animate = () => {
     controls.update();
+    updateFadingGroups(fadingGroups);
     renderer.render(scene, camera);
     frameId = window.requestAnimationFrame(animate);
   };
   animate();
 
-  let disposed = false;
   return {
+    updateDeclutterOptions,
+    getCameraState: () => createCameraState(camera, controls),
+    setCameraState,
+    resetCamera,
+    onCameraChange: (callback) => {
+      if (disposed) return () => undefined;
+      cameraChangeCallbacks.add(callback);
+      return () => {
+        cameraChangeCallbacks.delete(callback);
+      };
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;
 
       window.cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
+      controls.removeEventListener("change", notifyCameraChange);
+      cameraChangeCallbacks.clear();
       controls.dispose();
       renderer.domElement.removeEventListener("pointermove", handlePointerMove);
       renderer.domElement.removeEventListener("click", handleClick);
       renderer.domElement.removeEventListener("pointerleave", handlePointerLeave);
-      tooltip.remove();
       selectedPanel.remove();
       disposeObject3DResources(scene);
       scene.clear();
@@ -204,6 +301,129 @@ function disposeMaterial(material: THREE.Material): void {
     }
   });
   material.dispose();
+}
+
+function createCameraState(camera: THREE.PerspectiveCamera, controls: OrbitControls): ViewerCameraState {
+  return {
+    position: vectorToCameraVector(camera.position),
+    target: vectorToCameraVector(controls.target),
+    zoom: camera.zoom
+  };
+}
+
+function applyCameraState(camera: THREE.PerspectiveCamera, controls: OrbitControls, state: ViewerCameraState): void {
+  camera.position.set(state.position.x, state.position.y, state.position.z);
+  controls.target.set(state.target.x, state.target.y, state.target.z);
+  camera.zoom = state.zoom;
+  camera.updateProjectionMatrix();
+}
+
+function vectorToCameraVector(vector: THREE.Vector3): ViewerCameraVector {
+  return {
+    x: vector.x,
+    y: vector.y,
+    z: vector.z
+  };
+}
+
+function createDynamicLayerGroups(model: VisualModel, profile: SceneLayerProfile): DynamicLayerGroups {
+  const overlayGroup = new THREE.Group();
+  const gammaGroup = new THREE.Group();
+  // Heavy overlays are gated by layerMode/detail so the baseline terrain stays readable.
+  if (profile.showMassHeat) overlayGroup.add(createMassHeatLayer(model, profile));
+  if (profile.showAnomalyHeat) overlayGroup.add(createPremiumAnomalyHeatmap(model, profile));
+  if (profile.showSpread || profile.showDeviation) overlayGroup.add(createSpreadDeviationLayer(model, profile));
+  if (profile.showGammaRidge) gammaGroup.add(createGammaRidge(model, profile));
+
+  return {
+    overlayGroup,
+    gammaGroup,
+    infoNodes: createInfoNodes(model, profile)
+  };
+}
+
+function didLayerProfileChange(currentProfile: SceneLayerProfile, nextProfile: SceneLayerProfile): boolean {
+  return (
+    currentProfile.layerMode !== nextProfile.layerMode ||
+    currentProfile.detailLevel !== nextProfile.detailLevel ||
+    currentProfile.maxInfoNodes !== nextProfile.maxInfoNodes ||
+    currentProfile.showSecondaryLabels !== nextProfile.showSecondaryLabels
+  );
+}
+
+function fadeInGroup(group: THREE.Group, fadingGroups: FadingLayerGroup[]): void {
+  prepareGroupForFade(group, 0);
+  queueFadingGroup(fadingGroups, group, 1, false);
+}
+
+function fadeOutGroup(group: THREE.Group, fadingGroups: FadingLayerGroup[]): void {
+  queueFadingGroup(fadingGroups, group, 0, true);
+}
+
+function queueFadingGroup(fadingGroups: FadingLayerGroup[], group: THREE.Group, targetOpacity: number, removeWhenHidden: boolean): void {
+  const existing = fadingGroups.find((entry) => entry.group === group);
+  if (existing) {
+    existing.targetOpacity = targetOpacity;
+    existing.removeWhenHidden = removeWhenHidden;
+    return;
+  }
+  fadingGroups.push({ group, targetOpacity, removeWhenHidden });
+}
+
+function updateFadingGroups(fadingGroups: FadingLayerGroup[]): void {
+  for (let index = fadingGroups.length - 1; index >= 0; index -= 1) {
+    const entry = fadingGroups[index];
+    const currentOpacity = entry.group.userData.fadeOpacity as number | undefined;
+    const nextOpacity = THREE.MathUtils.lerp(currentOpacity ?? 1, entry.targetOpacity, 0.16);
+    const settledOpacity = Math.abs(nextOpacity - entry.targetOpacity) < 0.015 ? entry.targetOpacity : nextOpacity;
+    setGroupFadeOpacity(entry.group, settledOpacity);
+
+    if (settledOpacity !== entry.targetOpacity) continue;
+    fadingGroups.splice(index, 1);
+    if (entry.removeWhenHidden) {
+      entry.group.parent?.remove(entry.group);
+      disposeObject3DResources(entry.group);
+    }
+  }
+}
+
+function prepareGroupForFade(group: THREE.Group, opacity: number): void {
+  group.traverse((object) => {
+    forEachObjectMaterial(object, (material) => {
+      if (typeof material.userData.baseOpacity !== "number") {
+        material.userData.baseOpacity = material.opacity;
+        material.userData.baseTransparent = material.transparent;
+      }
+      material.transparent = true;
+    });
+  });
+  setGroupFadeOpacity(group, opacity);
+}
+
+function setGroupFadeOpacity(group: THREE.Group, opacity: number): void {
+  group.userData.fadeOpacity = opacity;
+  group.visible = opacity > 0.001;
+  group.traverse((object) => {
+    forEachObjectMaterial(object, (material) => {
+      const baseOpacity = typeof material.userData.baseOpacity === "number" ? material.userData.baseOpacity : material.opacity;
+      material.opacity = baseOpacity * opacity;
+    });
+  });
+}
+
+function forEachObjectMaterial(object: THREE.Object3D, callback: (material: THREE.Material) => void): void {
+  const mesh = object as THREE.Object3D & {
+    material?: THREE.Material | THREE.Material[];
+  };
+  if (Array.isArray(mesh.material)) {
+    mesh.material.forEach(callback);
+  } else if (mesh.material) {
+    callback(mesh.material);
+  }
+}
+
+function findInfoNodeForPoint(infoNodes: THREE.Group, point: OptionPoint): THREE.Object3D | undefined {
+  return infoNodes.children.find((node) => node.userData.optionPoint === point);
 }
 
 function createLayerProfile(options: OptionsSceneOptions): SceneLayerProfile {
@@ -477,15 +697,6 @@ function createGammaRidge(model: VisualModel, profile: SceneLayerProfile): THREE
   return group;
 }
 
-function createTooltip(container: HTMLElement): HTMLDivElement {
-  const tooltip = document.createElement("div");
-  tooltip.className = "node-tooltip";
-  tooltip.setAttribute("role", "status");
-  tooltip.hidden = true;
-  container.appendChild(tooltip);
-  return tooltip;
-}
-
 function createSelectedPanel(container: HTMLElement): HTMLDivElement {
   const panel = document.createElement("div");
   panel.className = "selected-info";
@@ -493,29 +704,6 @@ function createSelectedPanel(container: HTMLElement): HTMLDivElement {
   panel.innerHTML = defaultSelectedPanel();
   container.appendChild(panel);
   return panel;
-}
-
-function showTooltip(tooltip: HTMLDivElement, point: OptionPoint, mass: number, position: { x: number; y: number }): void {
-  const valueSource = valueSourceLabel(point);
-  const anomaly = formatAnomaly(point);
-  const spread = formatSpread(point);
-  const blackScholes = formatBlackScholes(point);
-  tooltip.hidden = false;
-  tooltip.style.transform = `translate(${Math.round(position.x + 14)}px, ${Math.round(position.y + 14)}px)`;
-  tooltip.innerHTML = `
-    <strong>${point.symbol ?? point.callSymbol ?? point.putSymbol ?? "Option node"}</strong>
-    <span>Call symbol ${point.callSymbol ?? "n/a"}</span>
-    <span>Put symbol ${point.putSymbol ?? "n/a"}</span>
-    <span>${point.expirationDate ?? `${point.expirationDays}d`} / strike ${formatNumber(point.price)}</span>
-    <span>Call ${formatNumber(point.callPremium)} / Put ${formatNumber(point.putPremium)}</span>
-    <span>Spread ${spread}</span>
-    <span>Black-Scholes ${blackScholes}</span>
-    <span>Gamma ${formatNumber(point.gamma, 6)} ${point.gammaSource === "derived" ? "(derived)" : ""}</span>
-    <span>OI ${formatNumber(point.openInterest, 0)} / Vol ${formatNumber(point.volume, 0)}</span>
-    <span>Mass ${formatNumber(mass, 0)} / Source ${point.source ?? "snapshot"}</span>
-    <span>Value ${valueSource}</span>
-    <span>Anomaly ${anomaly}</span>
-  `;
 }
 
 function renderSelectedPanel(panel: HTMLDivElement, point: OptionPoint, mass: number): void {
@@ -541,10 +729,6 @@ function defaultSelectedPanel(): string {
     <strong>Selected node</strong>
     <span>Hover or click a visible node to pin its expiration, strike, premium, gamma, OI, volume, and source.</span>
   `;
-}
-
-function hideTooltip(tooltip: HTMLDivElement): void {
-  tooltip.hidden = true;
 }
 
 function createPremiumSurface(model: VisualModel, premiumKey: PremiumKey, color: number, offset: number): THREE.Group {
