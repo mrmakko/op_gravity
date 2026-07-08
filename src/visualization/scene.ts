@@ -640,7 +640,7 @@ function createAnomalyBeacons(model: VisualModel): THREE.Group {
     if (!band) return;
     const score = cell.anomalyScore ?? 0;
     const intensity = THREE.MathUtils.clamp(score / 1.5, 0.2, 1);
-    const side = cell.anomalySide === "put" ? "put" : "call";
+    const side = (cell.putAnomaly ?? 0) > (cell.callAnomaly ?? 0) ? "put" : "call";
     const premium = (side === "put" ? cell.putPremium : cell.callPremium) ?? Math.max(cell.callPremium ?? 0, cell.putPremium ?? 0);
     const norm = side === "put" ? cell.putPremiumNorm : cell.callPremiumNorm;
     const x = toSceneX(cell.expirationDays, model);
@@ -690,10 +690,11 @@ function createAnomalyBeacons(model: VisualModel): THREE.Group {
     beacon.renderOrder = 9;
     group.add(beacon);
 
+    // Cap is colored by option side (call cyan / put salmon) so the leg is readable without the label.
     const cap = new THREE.Mesh(
       new THREE.SphereGeometry(THREE.MathUtils.lerp(0.6, 1.15, intensity), 12, 8),
       new THREE.MeshBasicMaterial({
-        color: band.colorHex,
+        color: side === "put" ? 0xff7a66 : 0x2bc9ff,
         transparent: true,
         opacity: 0.95,
         blending: THREE.AdditiveBlending,
@@ -705,7 +706,7 @@ function createAnomalyBeacons(model: VisualModel): THREE.Group {
     group.add(cap);
 
     if (index < ANOMALY_LABEL_LIMIT) {
-      const sideLabel = cell.anomalySide === "both" ? "c+p" : side;
+      const sideLabel = side;
       group.add(
         createTextLabel(
           `${sideLabel} +${formatNumber(score * 100, 0)}%`,
@@ -916,7 +917,7 @@ function renderSelectedPanel(panel: HTMLDivElement, point: OptionPoint, mass: nu
   const rows = buildDetailRows(point, mass);
 
   panel.innerHTML = `
-    <strong>${point.symbol ?? point.callSymbol ?? point.putSymbol ?? "Selected node"}</strong>
+    <strong>${panelSymbol(point)}</strong>
     <span class="node-context">Strike ${formatNumber(point.price)} &middot; ${point.expirationDate ?? ""} (${point.expirationDays}d)</span>
     <span class="node-verdict" style="border-color:${verdict.color};color:${verdict.color}">${verdict.label}</span>
     ${notes.map((note) => `<span class="node-note">${note}</span>`).join("")}
@@ -956,7 +957,7 @@ function buildOpportunityNotes(point: OptionPoint): string[] {
   const deviation = dominantPointDeviation(point);
 
   if (band) {
-    const side = point.anomalySide === "put" ? "put" : "call";
+    const side = dominantAnomalySide(point);
     const premium = side === "put" ? point.putPremium : point.callPremium;
     const norm = side === "put" ? point.putPremiumNorm : point.callPremiumNorm;
     const normText = norm && norm > 0 ? ` while neighboring strikes price ~${formatNumber(norm)}` : "";
@@ -1036,6 +1037,28 @@ function formatSpreadShort(point: OptionPoint): string {
   if (point.callSpreadPct !== undefined) parts.push(`C ${formatNumber(point.callSpreadPct * 100, 0)}%`);
   if (point.putSpreadPct !== undefined) parts.push(`P ${formatNumber(point.putSpreadPct * 100, 0)}%`);
   return parts.length ? parts.join(" / ") : "unknown";
+}
+
+// The panel header and notes must describe the same leg the beacon marks, so resolve "both" to the stronger side.
+function dominantAnomalySide(point: OptionPoint): "call" | "put" {
+  if (point.anomalySide === "put") return "put";
+  if (point.anomalySide === "call") return "call";
+  const callRatio = premiumNormRatio(point.callPremium, point.callPremiumNorm);
+  const putRatio = premiumNormRatio(point.putPremium, point.putPremiumNorm);
+  return putRatio > callRatio ? "put" : "call";
+}
+
+function premiumNormRatio(premium?: number, norm?: number): number {
+  if (!premium || !norm || premium <= 0 || norm <= 0) return 0;
+  return premium / norm;
+}
+
+function panelSymbol(point: OptionPoint): string {
+  if (anomalyBandFor(point.anomalyScore)) {
+    const sideSymbol = dominantAnomalySide(point) === "put" ? point.putSymbol : point.callSymbol;
+    if (sideSymbol) return sideSymbol;
+  }
+  return point.symbol ?? point.callSymbol ?? point.putSymbol ?? "Selected node";
 }
 
 function dominantPointDeviation(point: OptionPoint): number {

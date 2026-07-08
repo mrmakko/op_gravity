@@ -37,8 +37,14 @@ export interface LoadMarketSnapshotOptions {
 export interface BinanceSnapshotPayload {
   exchangeInfo: unknown;
   ticker: unknown;
+  mark?: unknown;
   underlying?: string;
   now?: Date;
+}
+
+interface MarkRecord {
+  markPrice?: number;
+  gamma?: number;
 }
 
 export async function loadBinanceOptionsSnapshot(options: LoadMarketSnapshotOptions = {}): Promise<MarketSnapshot> {
@@ -47,14 +53,16 @@ export async function loadBinanceOptionsSnapshot(options: LoadMarketSnapshotOpti
   const apiBase = options.apiBase ?? BINANCE_EAPI_BASE;
 
   try {
-    const [exchangeInfo, ticker] = await Promise.all([
+    const [exchangeInfo, ticker, mark] = await Promise.all([
       fetchJson(fetchImpl, `${apiBase}/eapi/v1/exchangeInfo`),
-      fetchJson(fetchImpl, `${apiBase}/eapi/v1/ticker?underlying=${encodeURIComponent(requestedUnderlying)}`)
+      fetchJson(fetchImpl, `${apiBase}/eapi/v1/ticker?underlying=${encodeURIComponent(requestedUnderlying)}`),
+      fetchJson(fetchImpl, `${apiBase}/eapi/v1/mark?underlying=${encodeURIComponent(requestedUnderlying)}`).catch(() => undefined)
     ]);
 
     const snapshot = buildBinanceOptionsSnapshot({
       exchangeInfo,
       ticker,
+      mark,
       underlying: requestedUnderlying
     });
 
@@ -83,7 +91,7 @@ export function buildBinanceOptionsSnapshot(payload: BinanceSnapshotPayload): Ma
   const requestedUnderlying = payload.underlying ?? DEFAULT_UNDERLYING;
   const now = payload.now ?? new Date();
   const contracts = parseContracts(payload.exchangeInfo, requestedUnderlying, now);
-  const tickers = parseTickers(payload.ticker);
+  const tickers = parseTickers(payload.ticker, parseMarks(payload.mark));
   const tickerBySymbol = new Map(tickers.map((ticker) => [ticker.symbol, ticker]));
   const pairedContracts = new Map<string, { call?: ContractRecord; put?: ContractRecord }>();
   const liveUnderlying = estimateUnderlying(contracts, tickerBySymbol);
@@ -204,7 +212,7 @@ function parseContract(raw: unknown, requestedUnderlying: string, now: Date): Co
   };
 }
 
-function parseTickers(tickerPayload: unknown): TickerRecord[] {
+function parseTickers(tickerPayload: unknown, marks: Map<string, MarkRecord> = new Map()): TickerRecord[] {
   const root = asRecord(tickerPayload);
   const candidates = Array.isArray(tickerPayload) ? tickerPayload : [...asArray(root.data), ...asArray(root.tickers)];
 
@@ -214,18 +222,21 @@ function parseTickers(tickerPayload: unknown): TickerRecord[] {
       const symbol = stringValue(record.symbol);
       if (!symbol) return undefined;
 
+      const markInfo = marks.get(symbol);
       const bid = numberValue(record.bidPrice, record.bid);
       const ask = numberValue(record.askPrice, record.ask);
       const bidAskMid = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0 ? (bid + ask) / 2 : undefined;
+      // Order-book mid first, then mark: last trade prices go stale and misprice the whole surface.
       const premium = premiumValue([
+        ["bid-ask-mid", bidAskMid],
+        ["mark", markInfo?.markPrice],
         ["mark", record.markPrice],
         ["mark", record.mark],
+        ["bid", bid],
+        ["ask", ask],
         ["last", record.lastPrice],
         ["price", record.price],
-        ["index", record.indexPrice],
-        ["bid-ask-mid", bidAskMid],
-        ["bid", bid],
-        ["ask", ask]
+        ["index", record.indexPrice]
       ]);
       const spread = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0 ? ask - bid : undefined;
       const spreadBasis = premium?.value && premium.value > 0 ? premium.value : bidAskMid;
@@ -238,13 +249,31 @@ function parseTickers(tickerPayload: unknown): TickerRecord[] {
         ask: Number.isFinite(ask) && ask > 0 ? round(ask, 4) : undefined,
         spread: spread && spread > 0 ? round(spread, 4) : undefined,
         spreadPct: spread && spread > 0 && spreadBasis && spreadBasis > 0 ? round(spread / spreadBasis, 4) : undefined,
-        gamma: firstFinite(record.gamma, record.Gamma),
+        gamma: firstFinite(record.gamma, record.Gamma, markInfo?.gamma),
         openInterest: firstFinite(record.openInterest, record.openInterestAmount, record.OI, record.oi) ?? 0,
         volume: firstFinite(record.volume, record.amount, record.tradeVolume) ?? 0,
         underlyingPrice: firstPositive(record.underlyingPrice)
       };
     })
     .filter((ticker): ticker is TickerRecord => Boolean(ticker));
+}
+
+function parseMarks(markPayload: unknown): Map<string, MarkRecord> {
+  const root = asRecord(markPayload);
+  const candidates = Array.isArray(markPayload) ? markPayload : [...asArray(root.data)];
+  const marks = new Map<string, MarkRecord>();
+
+  candidates.forEach((raw) => {
+    const record = asRecord(raw);
+    const symbol = stringValue(record.symbol);
+    if (!symbol) return;
+    marks.set(symbol, {
+      markPrice: firstPositive(record.markPrice, record.markValue),
+      gamma: firstFinite(record.gamma, record.Gamma)
+    });
+  });
+
+  return marks;
 }
 
 function parseOptionSymbol(symbol: string): Partial<ContractRecord> | undefined {

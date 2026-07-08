@@ -423,8 +423,9 @@ function assignPremiumAnomalies(cells: VisualCell[], expirations: number[], pric
 
       const callNorm = localPremiumNorm(cells, expirationDays, priceIndex, prices, "callPremium");
       const putNorm = localPremiumNorm(cells, expirationDays, priceIndex, prices, "putPremium");
-      const callAnomaly = anomalyRatio(cell.callPremium, callNorm);
-      const putAnomaly = anomalyRatio(cell.putPremium, putNorm);
+      // Interpolated premiums are smoothed neighbor averages, so an "anomaly" there is a grid artifact.
+      const callAnomaly = isQuotedSource(cell.callSource) ? anomalyRatio(cell.callPremium, callNorm) : 0;
+      const putAnomaly = isQuotedSource(cell.putSource) ? anomalyRatio(cell.putPremium, putNorm) : 0;
       const anomalyScore = Math.max(callAnomaly, putAnomaly);
 
       cell.callPremiumNorm = callNorm;
@@ -464,22 +465,28 @@ function assignSpreadDeviationMetrics(cells: VisualCell[]): void {
   });
 }
 
+function isQuotedSource(source: VisualValueSource | undefined): boolean {
+  return source === "live" || source === "synthetic";
+}
+
 function localPremiumNorm(cells: VisualCell[], expirationDays: number, priceIndex: number, prices: number[], key: PremiumKey): number | undefined {
   const priceWindow = 5;
   const values: number[] = [];
+  let below = 0;
+  let above = 0;
   for (let index = Math.max(0, priceIndex - priceWindow); index <= Math.min(prices.length - 1, priceIndex + priceWindow); index += 1) {
     if (index === priceIndex) continue;
     const neighbor = cells.find((cell) => cell.expirationDays === expirationDays && nearlyEqual(cell.price, prices[index]));
     const premium = neighbor?.[key];
-    if (isPositive(premium)) values.push(premium);
+    if (!isPositive(premium)) continue;
+    values.push(premium);
+    if (index < priceIndex) below += 1;
+    else above += 1;
   }
 
-  if (values.length < 3) {
-    const sameExpiration = cells.filter((cell) => cell.expirationDays === expirationDays).map((cell) => cell[key]).filter(isPositive);
-    values.push(...sameExpiration);
-  }
-
-  return values.length >= 3 ? median(values) : undefined;
+  // Require neighbors on both sides: a one-sided window at the grid edge always makes a steep
+  // (but normal) premium slope look anomalous.
+  return values.length >= 3 && below >= 1 && above >= 1 ? median(values) : undefined;
 }
 
 function anomalyRatio(premium: number | undefined, norm: number | undefined): number {

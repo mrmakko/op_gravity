@@ -312,7 +312,7 @@ function renderAnomalyList(model: VisualModel | undefined): string {
   const rows = cells
     .map((cell) => {
       const band = anomalyBandFor(cell.anomalyScore);
-      const side = cell.anomalySide ?? "both";
+      const side = (cell.putAnomaly ?? 0) > (cell.callAnomaly ?? 0) ? "put" : "call";
       const premiumSource = side === "put" ? cell.putSource : cell.callSource;
       return `
         <button type="button" class="anomaly-row" data-expiration="${cell.expirationDays}" data-price="${cell.price}" title="${escapeHtml(cell.expirationDate ?? "")}">

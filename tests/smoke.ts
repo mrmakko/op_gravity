@@ -119,6 +119,27 @@ assert.ok(mockBinanceSnapshot.points[1].gamma > 0, "derived gamma should be posi
 assert.ok(mockBinanceSnapshot.points.every((point) => point.callPremium > 0 || point.putPremium > 0), "mock Binance parser should skip zero-filled live points");
 assert.ok(calculateGravity(mockBinanceSnapshot).totalMass > 0, "mock Binance snapshot should have positive gravity mass");
 
+const staleTradeSnapshot = buildBinanceOptionsSnapshot({
+  underlying: "BTCUSDT",
+  now: new Date("2026-06-04T00:00:00.000Z"),
+  exchangeInfo: {
+    optionSymbols: [
+      { symbol: "BTC-260628-72000-C", underlying: "BTCUSDT", strikePrice: "72000", side: "CALL" },
+      { symbol: "BTC-260628-72000-P", underlying: "BTCUSDT", strikePrice: "72000", side: "PUT" }
+    ]
+  },
+  ticker: [
+    { symbol: "BTC-260628-72000-C", lastPrice: "8890", bidPrice: "10", askPrice: "15", openInterest: "5", volume: "3", underlyingPrice: "69000" },
+    { symbol: "BTC-260628-72000-P", lastPrice: "9000", openInterest: "5", volume: "1", underlyingPrice: "69000" }
+  ],
+  mark: [{ symbol: "BTC-260628-72000-P", markPrice: "8300", gamma: "0.001" }]
+});
+assert.equal(staleTradeSnapshot.points[0].callPremium, 12.5, "order-book mid should outrank a stale last-trade price");
+assert.equal(staleTradeSnapshot.points[0].callPremiumSource, "bid-ask-mid", "premium source should report the order-book mid");
+assert.equal(staleTradeSnapshot.points[0].putPremium, 8300, "mark price should outrank a stale last-trade price when the book is empty");
+assert.equal(staleTradeSnapshot.points[0].putPremiumSource, "mark", "premium source should report the mark fallback");
+assert.equal(staleTradeSnapshot.points[0].gammaSource, "live", "gamma from the mark endpoint should count as live greeks");
+
 const visualModel = createVisualModel(mockBinanceSnapshot, { strikeSteps: 11 });
 assert.ok(Math.min(...visualModel.prices) >= mockBinanceSnapshot.underlying * 0.75, "visual normalization should clip low strikes around the underlying");
 assert.ok(Math.max(...visualModel.prices) <= mockBinanceSnapshot.underlying * 1.25, "visual normalization should clip high strikes around the underlying");
