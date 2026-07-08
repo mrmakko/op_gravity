@@ -4,7 +4,7 @@ import { generateSyntheticSequence, generateSyntheticSnapshot } from "../src/cor
 import { buildBinanceOptionsSnapshot, loadBinanceOptionsSnapshot } from "../src/data/binanceOptions.ts";
 import { calculateEquilibriumCurve } from "../src/equilibrium/equilibrium.ts";
 import { calculateGravity, calculateGravityMotion } from "../src/gravity/gravity.ts";
-import { createVisualModel } from "../src/visualization/visualModel.ts";
+import { ANOMALY_BANDS, anomalyBandFor, createVisualModel } from "../src/visualization/visualModel.ts";
 
 function numericMetadata(record: unknown, key: string): number {
   const value = (record as Record<string, unknown>)[key];
@@ -220,6 +220,15 @@ assert.ok(
   ),
   "visual points should preserve anomaly data together with Black-Scholes deviation metrics for drill-down"
 );
+assert.equal(ANOMALY_BANDS.length, 3, "anomaly severity should map to three absolute bands");
+assert.equal(anomalyBandFor(0.2), undefined, "scores below the +35% threshold should not map to a band");
+assert.equal(anomalyBandFor(0.4)?.id, "warm", "+35-50% scores should map to the warm band");
+assert.equal(anomalyBandFor(0.7)?.id, "hot", "+50-100% scores should map to the hot band");
+assert.equal(anomalyBandFor(1.6)?.id, "extreme", "+100% scores should map to the extreme band");
+assert.ok(
+  anomalyVisual.snapshot.points.some((point) => anomalyBandFor(point.anomalyScore) !== undefined),
+  "anomalous visual points should land inside an absolute severity band"
+);
 
 const fallbackSnapshot = await loadBinanceOptionsSnapshot({
   underlying: "BTCUSDT",
@@ -414,6 +423,8 @@ assert.ok(sceneSource.includes("putBlackScholesDeviationPct"), "scene should ren
 assert.ok(sceneSource.includes("blackScholesDeviationSide"), "scene should render Black-Scholes deviation side metadata");
 assert.ok(sceneSource.includes("Spread / Black-Scholes deviation"), "scene should label the spread and Black-Scholes deviation layer");
 assert.ok(sceneSource.includes("createPremiumAnomalyHeatmap"), "scene should keep the premium anomaly layer alongside spread and Black-Scholes deviation");
+assert.ok(sceneSource.includes("createAnomalyBeacons"), "scene should raise anomaly beacons above the premium surfaces");
+assert.ok(sceneSource.includes("focusPoint"), "scene should expose focusPoint so the anomaly list can fly the camera to a node");
 const sceneDeclutterSource = `${mainSource}\n${sceneSource}`;
 const viewerSceneInterface = interfaceBody(sceneSource, "ViewerScene");
 const sceneUpdaterNames = ["updateDeclutterOptions", "setDeclutterOptions", "updateOptions"];

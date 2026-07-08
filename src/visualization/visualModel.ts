@@ -60,6 +60,26 @@ export interface VisualModelOptions {
   strikeSteps?: number;
 }
 
+export interface AnomalyBand {
+  id: "warm" | "hot" | "extreme";
+  label: string;
+  minScore: number;
+  colorHex: number;
+  cssColor: string;
+}
+
+// Absolute score bands so anomaly colors mean the same thing across refreshes and coins.
+export const ANOMALY_BANDS: AnomalyBand[] = [
+  { id: "warm", label: "+35-50%", minScore: 0.35, colorHex: 0x8f6bff, cssColor: "#8f6bff" },
+  { id: "hot", label: "+50-100%", minScore: 0.5, colorHex: 0xff4fd8, cssColor: "#ff4fd8" },
+  { id: "extreme", label: "+100%+", minScore: 1, colorHex: 0xff3355, cssColor: "#ff3355" }
+];
+
+export function anomalyBandFor(score: number | undefined): AnomalyBand | undefined {
+  if (score === undefined || !Number.isFinite(score) || score < ANOMALY_BANDS[0].minScore) return undefined;
+  return [...ANOMALY_BANDS].reverse().find((band) => score >= band.minScore);
+}
+
 const DEFAULT_STRIKE_WINDOW_PCT = 0.22;
 const DEFAULT_MAX_EXPIRATIONS = 12;
 const DEFAULT_MAX_EXPIRATION_DAYS = 30;

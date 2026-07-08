@@ -203,6 +203,76 @@ h1 {
   min-height: 460px;
 }
 
+.anomaly-panel {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+  width: min(250px, calc(100vw - 32px));
+  max-height: calc(100% - 28px);
+  overflow-y: auto;
+  padding: 10px 10px 8px;
+  border: 1px solid rgba(190, 230, 238, 0.2);
+  border-radius: 8px;
+  background: rgba(8, 16, 24, 0.88);
+  color: #eef6f8;
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.anomaly-panel strong {
+  color: #cfe4e8;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.anomaly-empty {
+  color: #9ebbc1;
+}
+
+.anomaly-row {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.anomaly-row:hover,
+.anomaly-row:focus-visible {
+  border-color: rgba(190, 230, 238, 0.34);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.anomaly-row i {
+  grid-row: 1 / span 2;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.anomaly-main {
+  font-weight: 600;
+}
+
+.anomaly-meta {
+  grid-column: 2;
+  color: #9ebbc1;
+  font-size: 0.72rem;
+}
+
 .node-tooltip {
   position: absolute;
   top: 0;
@@ -244,6 +314,61 @@ h1 {
 
 .selected-info span {
   color: #b9d2d7;
+}
+
+.selected-info .node-context {
+  margin-top: 1px;
+  color: #9ebbc1;
+  font-size: 0.76rem;
+}
+
+.selected-info .node-verdict {
+  display: inline-block;
+  margin: 7px 0 2px;
+  padding: 2px 8px;
+  border: 1px solid;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.selected-info .node-note {
+  margin-top: 5px;
+  color: #d7e7ea;
+  line-height: 1.4;
+}
+
+.selected-info .node-note + .node-note {
+  margin-top: 4px;
+}
+
+.node-details {
+  display: grid;
+  gap: 3px;
+  margin: 9px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid rgba(190, 230, 238, 0.16);
+}
+
+.node-details div {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  column-gap: 8px;
+}
+
+.node-details dt {
+  color: #8fb3bb;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.6;
+  text-transform: uppercase;
+}
+
+.node-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #cfe4e8;
 }
 
 .node-tooltip strong,

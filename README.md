@@ -18,6 +18,8 @@ Live Binance option chains are sparse and irregular: many strikes or expirations
 - Three.js viewer with call and put premium surfaces, wire/grid edges, smaller hover/click node markers, OrbitControls mouse rotation/zoom, and node info for symbol, call/put symbols, expiration, strike, premiums, gamma, OI, volume, mass, source, and live/interpolated/derived value status.
 - Layer switches preserve the current camera and controls state and should transition smoothly instead of rebuilding the viewer.
 - Camera position persists across mode switches, refreshes, coin changes, and page reloads; it resets only through the Reset camera button.
+- Anomaly visibility layer: glowing beacons rise above the premium surfaces at anomalous strikes, colored by absolute severity bands (+35-50%, +50-100%, +100%+) that stay comparable across refreshes and coins; Anomaly focus mode dims the premium surfaces so beacons stand out.
+- Top anomalies panel overlays the viewport with the hottest ranked anomalies (strike, expiry, side, % above local norm, live/interpolated); clicking a row flies the camera to that node and pins its detail panel.
 - Static offline fallback at `public/offline.html` with a dependency-free clipped/interpolated pseudo-3D canvas projection, public Binance attempt, synthetic fallback, mouse drag rotation, smaller hover/click node info, mass/gamma heat, axis markers, underlying marker, and selected-node panels.
 - Small smoke test for equilibrium, gravity, mock Binance parsing, visual normalization, missing-cell behavior, fallback behavior, and offline fallback checks.
 

@@ -5,7 +5,7 @@ import { generateSyntheticSequence, generateSyntheticSnapshot } from "./core/syn
 import { loadBinanceOptionsSnapshot } from "./data/binanceOptions";
 import { renderStatusPanel, type RefreshStatus } from "./ui/statusPanel";
 import { createOptionsScene, type OptionsSceneOptions, type SceneDetailLevel, type SceneLayerMode, type ViewerScene } from "./visualization/scene";
-import { createVisualModel, type VisualModel } from "./visualization/visualModel";
+import { ANOMALY_BANDS, anomalyBandFor, createVisualModel, formatValueSource, type VisualCell, type VisualModel } from "./visualization/visualModel";
 import type { EquilibriumPoint, GravityResult, MarketSnapshot } from "./core/types";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -20,6 +20,7 @@ const DEFAULT_UNDERLYING = "BTCUSDT";
 const DEFAULT_REFRESH_INTERVAL_MS = 60_000;
 const CAMERA_STORAGE_KEY = "options-gravity.camera-state";
 const CAMERA_PERSIST_INTERVAL_MS = 250;
+const ANOMALY_LIST_LIMIT = 8;
 const LAYER_FOCUS_MODES = ["all", "premium", "mass", "spread", "bsDeviation", "anomaly"] as const;
 const DETAIL_DENSITIES = ["low", "medium", "high"] as const;
 const SURFACE_DETAIL_LEVELS = ["low", "medium", "high"] as const;
@@ -190,14 +191,16 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
           <span><i class="put"></i>Put premium</span>
           <span><i class="equilibrium"></i>Equilibrium valley</span>
           <span><i class="mass"></i>Mass / gamma heat</span>
-          <span><i class="anomaly"></i>Premium anomaly</span>
+          ${ANOMALY_BANDS.map((band) => `<span><i style="background:${band.cssColor}"></i>Anomaly ${band.label}</span>`).join("")}
           <span><i class="spread"></i>Spread / BS deviation</span>
           <span><i class="node"></i>Info nodes</span>
         </div>
       </header>
       <div id="status-root">${renderStatusPanel(displayedSnapshot, gravity, equilibrium, getRefreshStatus())}</div>
       <section class="viewport-shell" aria-label="3D options terrain">
-        <div id="scene-root"></div>
+        <div id="scene-root">
+          <aside id="anomaly-root" class="anomaly-panel" aria-label="Top premium anomalies">${renderAnomalyList(visualModel)}</aside>
+        </div>
       </section>
     </main>
   `;
@@ -219,6 +222,7 @@ function renderApp(snapshot = loadingSnapshot, mode: "loading" | "live" | "fallb
   startCameraPersistence(currentScene as CameraCapableScene | undefined);
   bindRuntimeControls();
   bindDeclutterControls();
+  bindAnomalyList();
   updateRuntimeControls();
   updateDeclutterControls();
   scheduleNextRefresh();
@@ -286,6 +290,52 @@ function bindRuntimeControls(): void {
   resetCameraButton?.addEventListener("click", () => {
     resetCameraState();
   });
+}
+
+function topAnomalyCells(model: VisualModel | undefined): VisualCell[] {
+  if (!model) return [];
+  return model.cells
+    .filter((cell) => cell.point && anomalyBandFor(cell.anomalyScore))
+    .sort((a, b) => (b.anomalyScore ?? 0) - (a.anomalyScore ?? 0))
+    .slice(0, ANOMALY_LIST_LIMIT);
+}
+
+function renderAnomalyList(model: VisualModel | undefined): string {
+  const cells = topAnomalyCells(model);
+  const header = `<strong>Top anomalies</strong>`;
+  if (!cells.length) {
+    return `${header}<span class="anomaly-empty">None at +35% over local norm</span>`;
+  }
+
+  const rows = cells
+    .map((cell) => {
+      const band = anomalyBandFor(cell.anomalyScore);
+      const side = cell.anomalySide ?? "both";
+      const premiumSource = side === "put" ? cell.putSource : cell.callSource;
+      return `
+        <button type="button" class="anomaly-row" data-expiration="${cell.expirationDays}" data-price="${cell.price}" title="${escapeHtml(cell.expirationDate ?? "")}">
+          <i style="background:${band?.cssColor ?? "#ff4fd8"}"></i>
+          <span class="anomaly-main">${formatStrike(cell.price)} &middot; ${cell.expirationDays}d</span>
+          <span class="anomaly-meta">${side} +${Math.round((cell.anomalyScore ?? 0) * 100)}% &middot; ${formatValueSource(premiumSource)}</span>
+        </button>`;
+    })
+    .join("");
+  return `${header}${rows}`;
+}
+
+function bindAnomalyList(): void {
+  appRoot.querySelectorAll<HTMLButtonElement>(".anomaly-row").forEach((row) => {
+    row.addEventListener("click", () => {
+      const expirationDays = Number(row.dataset.expiration);
+      const price = Number(row.dataset.price);
+      if (!Number.isFinite(expirationDays) || !Number.isFinite(price)) return;
+      currentScene?.focusPoint(expirationDays, price);
+    });
+  });
+}
+
+function formatStrike(value: number): string {
+  return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
 }
 
 function bindDeclutterControls(): void {

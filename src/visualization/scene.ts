@@ -3,7 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { EquilibriumPoint, GravityResult, MarketSnapshot, OptionPoint } from "../core/types";
 import { calculateEquilibriumCurve } from "../equilibrium/equilibrium";
 import { calculateGravity, calculatePointMass } from "../gravity/gravity";
-import { cellKey, compressPremium, createVisualModel, formatValueSource, type PremiumKey, type VisualCell, type VisualModel } from "./visualModel";
+import { anomalyBandFor, cellKey, compressPremium, createVisualModel, formatValueSource, type PremiumKey, type VisualCell, type VisualModel } from "./visualModel";
 
 const SCENE_WIDTH = 150;
 const SCENE_DEPTH = 100;
@@ -27,6 +27,7 @@ export interface ViewerCameraState {
 
 export interface ViewerScene {
   updateDeclutterOptions: (options: OptionsSceneOptions) => void;
+  focusPoint: (expirationDays: number, price: number) => void;
   getCameraState: () => ViewerCameraState;
   setCameraState: (state: ViewerCameraState) => void;
   resetCamera: () => void;
@@ -57,6 +58,7 @@ interface SceneLayerProfile {
   massOpacityScale: number;
   spreadOpacityScale: number;
   deviationOpacityScale: number;
+  surfaceOpacityScale: number;
 }
 
 interface DynamicLayerGroups {
@@ -116,8 +118,12 @@ export function createOptionsScene(
   const infoSlot = new THREE.Group();
   const fadingGroups: FadingLayerGroup[] = [];
   scene.add(overlaySlot);
-  scene.add(createPremiumSurface(visualModel, "callPremium", 0x2bc9ff, -SURFACE_OFFSET_Z));
-  scene.add(createPremiumSurface(visualModel, "putPremium", 0xff7a66, SURFACE_OFFSET_Z));
+  const premiumSurfaces = [
+    createPremiumSurface(visualModel, "callPremium", 0x2bc9ff, -SURFACE_OFFSET_Z),
+    createPremiumSurface(visualModel, "putPremium", 0xff7a66, SURFACE_OFFSET_Z)
+  ];
+  premiumSurfaces.forEach((surface) => scene.add(surface));
+  applySurfaceDimming(premiumSurfaces, layerProfile);
   scene.add(createEquilibriumLine(visualModel, displayedEquilibrium.length ? displayedEquilibrium : equilibrium));
   scene.add(gammaSlot);
   scene.add(createCenterOfMassMarker(visualModel, displayedGravity.totalMass > 0 ? displayedGravity : gravity));
@@ -232,10 +238,59 @@ export function createOptionsScene(
     fadeOutGroup(previousGroups.overlayGroup, fadingGroups);
     fadeOutGroup(previousGroups.gammaGroup, fadingGroups);
     fadeOutGroup(previousGroups.infoNodes, fadingGroups);
+    applySurfaceDimming(premiumSurfaces, nextProfile);
+  };
+
+  let cameraFlight:
+    | { fromPosition: THREE.Vector3; toPosition: THREE.Vector3; fromTarget: THREE.Vector3; toTarget: THREE.Vector3; progress: number }
+    | undefined;
+
+  controls.addEventListener("start", () => {
+    cameraFlight = undefined;
+  });
+
+  const focusPoint = (expirationDays: number, price: number) => {
+    if (disposed) return;
+    const cell = visualModel.cellsByKey.get(cellKey(expirationDays, price));
+    if (!cell) return;
+
+    const premium = ((cell.callPremium ?? 0) + (cell.putPremium ?? 0)) / 2;
+    const nodePosition = new THREE.Vector3(
+      toSceneX(cell.expirationDays, visualModel),
+      toSceneY(premium, visualModel) + 1.05,
+      toSceneZ(cell.price, visualModel)
+    );
+
+    if (cell.point) {
+      pinnedNode = findInfoNodeForPoint(dynamicGroups.infoNodes, cell.point) ?? pinnedNode;
+      selectedPanel.dataset.pinned = "true";
+      renderSelectedPanel(selectedPanel, cell.point, cell.mass ?? calculatePointMass(cell.point));
+    }
+
+    const direction = camera.position.clone().sub(controls.target);
+    const distance = THREE.MathUtils.clamp(direction.length(), 45, 85);
+    direction.normalize();
+    cameraFlight = {
+      fromPosition: camera.position.clone(),
+      toPosition: nodePosition.clone().add(direction.multiplyScalar(distance)).add(new THREE.Vector3(0, 6, 0)),
+      fromTarget: controls.target.clone(),
+      toTarget: nodePosition,
+      progress: 0
+    };
   };
 
   let frameId = 0;
   const animate = () => {
+    if (cameraFlight) {
+      cameraFlight.progress = Math.min(cameraFlight.progress + 0.045, 1);
+      const eased = THREE.MathUtils.smoothstep(cameraFlight.progress, 0, 1);
+      camera.position.lerpVectors(cameraFlight.fromPosition, cameraFlight.toPosition, eased);
+      controls.target.lerpVectors(cameraFlight.fromTarget, cameraFlight.toTarget, eased);
+      if (cameraFlight.progress >= 1) {
+        cameraFlight = undefined;
+        notifyCameraChange();
+      }
+    }
     controls.update();
     updateFadingGroups(fadingGroups);
     renderer.render(scene, camera);
@@ -245,6 +300,7 @@ export function createOptionsScene(
 
   return {
     updateDeclutterOptions,
+    focusPoint,
     getCameraState: () => createCameraState(camera, controls),
     setCameraState,
     resetCamera,
@@ -331,7 +387,10 @@ function createDynamicLayerGroups(model: VisualModel, profile: SceneLayerProfile
   const gammaGroup = new THREE.Group();
   // Heavy overlays are gated by layerMode/detail so the baseline terrain stays readable.
   if (profile.showMassHeat) overlayGroup.add(createMassHeatLayer(model, profile));
-  if (profile.showAnomalyHeat) overlayGroup.add(createPremiumAnomalyHeatmap(model, profile));
+  if (profile.showAnomalyHeat) {
+    overlayGroup.add(createPremiumAnomalyHeatmap(model, profile));
+    overlayGroup.add(createAnomalyBeacons(model));
+  }
   if (profile.showSpread || profile.showDeviation) overlayGroup.add(createSpreadDeviationLayer(model, profile));
   if (profile.showGammaRidge) gammaGroup.add(createGammaRidge(model, profile));
 
@@ -449,7 +508,8 @@ function createLayerProfile(options: OptionsSceneOptions): SceneLayerProfile {
     anomalyOpacity: layerMode === "all" ? 0.34 : 0.48,
     massOpacityScale: focusMode || layerMode === "all" ? 0.82 : 0.55,
     spreadOpacityScale: layerMode === "all" ? 0.58 : 0.82,
-    deviationOpacityScale: layerMode === "all" ? 0.72 : 0.9
+    deviationOpacityScale: layerMode === "all" ? 0.72 : 0.9,
+    surfaceOpacityScale: layerMode === "anomaly" ? 0.3 : 1
   };
 }
 
@@ -460,11 +520,11 @@ function createInfoNodes(model: VisualModel, profile: SceneLayerProfile): THREE.
   points.forEach((point) => {
     const mass = calculatePointMass(point);
     const radius = THREE.MathUtils.clamp(0.34 + Math.log10(Math.max(mass, 1)) * 0.05, 0.42, 0.95);
-    const anomaly = point.anomalyScore ?? 0;
+    const anomalyBand = anomalyBandFor(point.anomalyScore);
     const material = new THREE.MeshStandardMaterial({
-      color: anomaly > 0 ? 0xff4fd8 : point.callPremium >= point.putPremium ? 0x77ddff : 0xffad9f,
-      emissive: anomaly > 0 ? 0x7b174f : 0x203040,
-      emissiveIntensity: anomaly > 0 ? 0.95 : 0.52,
+      color: anomalyBand ? anomalyBand.colorHex : point.callPremium >= point.putPremium ? 0x77ddff : 0xffad9f,
+      emissive: anomalyBand ? new THREE.Color(anomalyBand.colorHex).multiplyScalar(0.5).getHex() : 0x203040,
+      emissiveIntensity: anomalyBand ? 0.95 : 0.52,
       roughness: 0.44
     });
     const node = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 7), material);
@@ -516,6 +576,69 @@ function infoPointScore(point: OptionPoint, mode: SceneLayerMode): number {
   return massScore * 1.6 + premiumScore + anomalyScore * 0.45;
 }
 
+function applySurfaceDimming(surfaces: THREE.Group[], profile: SceneLayerProfile): void {
+  surfaces.forEach((surface) => {
+    surface.traverse((object) => {
+      forEachObjectMaterial(object, (material) => {
+        if (typeof material.userData.baseOpacity !== "number") {
+          material.userData.baseOpacity = material.opacity;
+        }
+        material.opacity = (material.userData.baseOpacity as number) * profile.surfaceOpacityScale;
+      });
+    });
+  });
+}
+
+const ANOMALY_BEACON_LIMIT = 40;
+
+function createAnomalyBeacons(model: VisualModel): THREE.Group {
+  const group = new THREE.Group();
+  const anomalousCells = model.cells
+    .filter((cell) => anomalyBandFor(cell.anomalyScore))
+    .sort((a, b) => (b.anomalyScore ?? 0) - (a.anomalyScore ?? 0))
+    .slice(0, ANOMALY_BEACON_LIMIT);
+
+  anomalousCells.forEach((cell) => {
+    const band = anomalyBandFor(cell.anomalyScore);
+    if (!band) return;
+    const score = cell.anomalyScore ?? 0;
+    const intensity = THREE.MathUtils.clamp(score / 1.5, 0.2, 1);
+    const surfaceTop = toSceneY(Math.max(cell.callPremium ?? 0, cell.putPremium ?? 0), model);
+    const height = THREE.MathUtils.lerp(5, 17, intensity);
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.34, 0.5, height, 10),
+      new THREE.MeshBasicMaterial({
+        color: band.colorHex,
+        transparent: true,
+        opacity: THREE.MathUtils.lerp(0.55, 0.9, intensity),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    const x = toSceneX(cell.expirationDays, model);
+    const z = toSceneZ(cell.price, model);
+    beacon.position.set(x, surfaceTop + 0.6 + height / 2, z);
+    beacon.renderOrder = 9;
+    group.add(beacon);
+
+    const cap = new THREE.Mesh(
+      new THREE.SphereGeometry(THREE.MathUtils.lerp(0.6, 1.15, intensity), 12, 8),
+      new THREE.MeshBasicMaterial({
+        color: band.colorHex,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    cap.position.set(x, surfaceTop + 0.6 + height, z);
+    cap.renderOrder = 9;
+    group.add(cap);
+  });
+
+  return group;
+}
+
 function createPremiumAnomalyHeatmap(model: VisualModel, profile: SceneLayerProfile): THREE.Group {
   const group = new THREE.Group();
   const geometry = new THREE.BufferGeometry();
@@ -530,8 +653,8 @@ function createPremiumAnomalyHeatmap(model: VisualModel, profile: SceneLayerProf
   model.expirations.forEach((expirationDays) => {
     model.prices.forEach((price) => {
       const cell = model.cellsByKey.get(cellKey(expirationDays, price));
-      const heat = THREE.MathUtils.clamp((cell?.anomalyScore ?? 0) / model.maxAnomalyScore, 0, 1);
-      const color = anomalyColor(heat, cell?.anomalySide);
+      const heat = THREE.MathUtils.clamp((cell?.anomalyScore ?? 0) / 1.5, 0, 1);
+      const color = anomalyColor(cell?.anomalyScore);
       positions.push(toSceneX(expirationDays, model), 0.22 + heat * 0.12, toSceneZ(price, model));
       colors.push(color.r, color.g, color.b);
     });
@@ -707,21 +830,137 @@ function createSelectedPanel(container: HTMLElement): HTMLDivElement {
 }
 
 function renderSelectedPanel(panel: HTMLDivElement, point: OptionPoint, mass: number): void {
-  const valueSource = valueSourceLabel(point);
-  const anomaly = formatAnomaly(point);
-  const spread = formatSpread(point);
-  const blackScholes = formatBlackScholes(point);
+  const verdict = buildVerdict(point);
+  const notes = buildOpportunityNotes(point);
+  const rows = buildDetailRows(point, mass);
+
   panel.innerHTML = `
     <strong>${point.symbol ?? point.callSymbol ?? point.putSymbol ?? "Selected node"}</strong>
-    <span>${point.expirationDate ?? `${point.expirationDays}d`} / strike ${formatNumber(point.price)}</span>
-    <span>Call ${formatNumber(point.callPremium)} / Put ${formatNumber(point.putPremium)}</span>
-    <span>Spread ${spread}</span>
-    <span>Black-Scholes ${blackScholes}</span>
-    <span>Gamma ${formatNumber(point.gamma, 6)} / OI ${formatNumber(point.openInterest, 0)} / Vol ${formatNumber(point.volume, 0)}</span>
-    <span>Mass ${formatNumber(mass, 0)} / Source ${point.source ?? "snapshot"}</span>
-    <span>Value ${valueSource}</span>
-    <span>Anomaly ${anomaly}</span>
+    <span class="node-context">Strike ${formatNumber(point.price)} &middot; ${point.expirationDate ?? ""} (${point.expirationDays}d)</span>
+    <span class="node-verdict" style="border-color:${verdict.color};color:${verdict.color}">${verdict.label}</span>
+    ${notes.map((note) => `<span class="node-note">${note}</span>`).join("")}
+    <dl class="node-details">
+      ${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}
+    </dl>
   `;
+}
+
+interface PanelVerdict {
+  label: string;
+  color: string;
+}
+
+function buildVerdict(point: OptionPoint): PanelVerdict {
+  const band = anomalyBandFor(point.anomalyScore);
+  if (band) {
+    const side = point.anomalySide === "both" ? "Call & put" : point.anomalySide === "put" ? "Put" : "Call";
+    return { label: `${side} rich: +${formatNumber((point.anomalyScore ?? 0) * 100, 0)}% vs nearby strikes`, color: band.cssColor };
+  }
+
+  const deviation = dominantPointDeviation(point);
+  if (Math.abs(deviation) >= 0.25) {
+    const side = point.blackScholesDeviationSide === "put" ? "Put" : point.blackScholesDeviationSide === "both" ? "Call & put" : "Call";
+    return deviation > 0
+      ? { label: `${side} above Black-Scholes fair value (${deviation > 5 ? "&gt;+500%" : signedPercent(deviation)})`, color: "#d94cff" }
+      : { label: `${side} below Black-Scholes fair value (${signedPercent(deviation)})`, color: "#57e3c2" };
+  }
+
+  return { label: "No pricing edge detected", color: "#8fb3bb" };
+}
+
+function buildOpportunityNotes(point: OptionPoint): string[] {
+  const notes: string[] = [];
+  const live = valueSourceLabel(point) === "live";
+  const band = anomalyBandFor(point.anomalyScore);
+  const deviation = dominantPointDeviation(point);
+
+  if (band) {
+    const side = point.anomalySide === "put" ? "put" : "call";
+    const premium = side === "put" ? point.putPremium : point.callPremium;
+    const norm = side === "put" ? point.putPremiumNorm : point.callPremiumNorm;
+    const normText = norm && norm > 0 ? ` while neighboring strikes price ~${formatNumber(norm)}` : "";
+    notes.push(
+      `The ${side} collects ${formatNumber(premium)}${normText}. If the quote is real, selling this ${side} captures the excess premium.`
+    );
+
+    if (deviation > 5) {
+      const model = side === "put" ? point.blackScholesPut : point.blackScholesCall;
+      notes.push(
+        `Black-Scholes prices this near zero (~${formatNumber(model ?? 0)} at IV ${formatNumber((point.impliedVolatility ?? 0) * 100, 0)}%) &mdash; the quoted premium is either a real edge or a stale/bogus quote.`
+      );
+    } else if (deviation >= 0.25) {
+      notes.push(`Black-Scholes agrees it is rich: ${signedPercent(deviation)} over fair value at IV ${formatNumber((point.impliedVolatility ?? 0) * 100, 0)}%.`);
+    } else if (deviation <= -0.25) {
+      notes.push(`But it sits ${signedPercent(deviation)} vs Black-Scholes fair value &mdash; the "excess" may just be smile shape, not mispricing.`);
+    }
+  } else if (deviation <= -0.25) {
+    notes.push(`Priced ${signedPercent(deviation)} vs theory &mdash; a potential cheap buy if the quote holds up.`);
+  } else if (Math.abs(deviation) < 0.25 && (point.anomalyScore ?? 0) <= 0) {
+    notes.push("Premiums are in line with neighboring strikes and Black-Scholes fair value.");
+  }
+
+  const wideSpread = point.maxSpreadPct ?? 0;
+  if (wideSpread >= 0.1) {
+    notes.push(
+      `Caution: bid/ask is wide (${formatSpreadShort(point)}). The mid is unreliable and most of the apparent edge can vanish inside the spread.`
+    );
+  }
+
+  if (point.openInterest < 25 && point.volume < 25) {
+    notes.push("Thin market: almost no open interest or volume. Fills will be hard; size accordingly.");
+  }
+
+  if (!live) {
+    notes.push("This value is interpolated for the visual grid, not a live exchange quote. Confirm on the real order book before acting.");
+  }
+
+  return notes;
+}
+
+function buildDetailRows(point: OptionPoint, mass: number): [string, string][] {
+  const rows: [string, string][] = [
+    ["Premiums", `C ${formatNumber(point.callPremium)} / P ${formatNumber(point.putPremium)}`]
+  ];
+
+  const callQuote = formatQuote(point.callBid, point.callAsk);
+  const putQuote = formatQuote(point.putBid, point.putAsk);
+  if (callQuote || putQuote) {
+    rows.push(["Bid&ndash;ask", `C ${callQuote ?? "n/a"} / P ${putQuote ?? "n/a"}`]);
+  } else {
+    rows.push(["Spread", formatSpread(point)]);
+  }
+
+  rows.push([
+    "Fair value",
+    `C ${formatFairValue(point.blackScholesCall, point.callBlackScholesDeviationPct)} / P ${formatFairValue(point.blackScholesPut, point.putBlackScholesDeviationPct)} &middot; IV ${formatNumber((point.impliedVolatility ?? 0) * 100, 0)}%`
+  ]);
+  rows.push(["Liquidity", `OI ${formatNumber(point.openInterest, 0)} &middot; vol ${formatNumber(point.volume, 0)} &middot; mass ${formatNumber(mass, 0)}`]);
+  rows.push(["Data", `${valueSourceLabel(point)} &middot; ${point.source ?? "snapshot"}`]);
+  return rows;
+}
+
+function formatFairValue(model?: number, deviation?: number): string {
+  if (model === undefined) return "n/a";
+  const deviationText = deviation === undefined ? "" : ` (${deviation > 5 ? "&gt;+500%" : signedPercent(deviation)})`;
+  return `${formatNumber(model)}${deviationText}`;
+}
+
+function formatQuote(bid?: number, ask?: number): string | undefined {
+  if (bid === undefined && ask === undefined) return undefined;
+  return `${bid !== undefined ? formatNumber(bid) : "?"}&ndash;${ask !== undefined ? formatNumber(ask) : "?"}`;
+}
+
+function formatSpreadShort(point: OptionPoint): string {
+  const parts: string[] = [];
+  if (point.callSpreadPct !== undefined) parts.push(`C ${formatNumber(point.callSpreadPct * 100, 0)}%`);
+  if (point.putSpreadPct !== undefined) parts.push(`P ${formatNumber(point.putSpreadPct * 100, 0)}%`);
+  return parts.length ? parts.join(" / ") : "unknown";
+}
+
+function dominantPointDeviation(point: OptionPoint): number {
+  const call = point.callBlackScholesDeviationPct ?? 0;
+  const put = point.putBlackScholesDeviationPct ?? 0;
+  return Math.abs(call) >= Math.abs(put) ? call : put;
 }
 
 function defaultSelectedPanel(): string {
@@ -991,20 +1230,11 @@ function formatPremiumLabel(premium: number, underlying: number): string {
   return `$${formatNumber(premium, 0)} / ${formatNumber((premium / underlying) * 100, 1)}%`;
 }
 
-function anomalyColor(heat: number, side?: "call" | "put" | "both"): THREE.Color {
-  if (heat <= 0) return new THREE.Color(0x130c18);
-  const color = side === "call" ? new THREE.Color(0xff4fd8) : side === "put" ? new THREE.Color(0xff743d) : new THREE.Color(0xffec5c);
-  return color.lerp(new THREE.Color(0xffffff), THREE.MathUtils.clamp(heat * 0.18, 0, 0.18));
-}
-
-function formatAnomaly(point: OptionPoint): string {
-  const score = point.anomalyScore ?? 0;
-  if (score <= 0) return "normal";
-  const side = point.anomalySide ?? "both";
-  const norm = side === "put" ? point.putPremiumNorm : point.callPremiumNorm;
-  const premium = side === "put" ? point.putPremium : point.callPremium;
-  const normText = norm && norm > 0 ? ` vs norm ${formatNumber(norm)}` : "";
-  return `${side} +${formatNumber(score * 100, 0)}% (${formatNumber(premium)}${normText})`;
+function anomalyColor(score: number | undefined): THREE.Color {
+  const band = anomalyBandFor(score);
+  if (!band) return new THREE.Color(0x130c18);
+  const withinBand = THREE.MathUtils.clamp(((score ?? 0) - band.minScore) / Math.max(band.minScore, 0.35), 0, 1);
+  return new THREE.Color(band.colorHex).lerp(new THREE.Color(0xffffff), withinBand * 0.22);
 }
 
 function formatSpread(point: OptionPoint): string {
@@ -1012,13 +1242,6 @@ function formatSpread(point: OptionPoint): string {
   const put = point.putSpreadPct !== undefined ? `P ${formatNumber(point.putSpreadPct * 100, 1)}%` : "P n/a";
   const source = [point.callPremiumSource, point.putPremiumSource].filter(Boolean).join("/");
   return `${call} / ${put}${source ? ` (${source})` : ""}`;
-}
-
-function formatBlackScholes(point: OptionPoint): string {
-  const vol = point.impliedVolatility ? `IV ${formatNumber(point.impliedVolatility * 100, 0)}%` : "IV n/a";
-  const call = point.callBlackScholesDeviationPct !== undefined ? `C ${signedPercent(point.callBlackScholesDeviationPct)}` : "C n/a";
-  const put = point.putBlackScholesDeviationPct !== undefined ? `P ${signedPercent(point.putBlackScholesDeviationPct)}` : "P n/a";
-  return `${call} / ${put} / ${vol}`;
 }
 
 function signedPercent(value: number): string {
